@@ -67,10 +67,17 @@ npm run demo
 
 示意图只供选风格。创作时只采用选中的[画风提示词](references/styles.js)，角色、场景与配色可独立指定。客户端不支持内嵌选择器时，解压后用浏览器打开 `assets/chooser.html`，选好后将需求复制回对话。
 
+## 画风连续性与审片
+
+[角色设定](references/character-bible.md)和[画法](references/art-direction.md)分别记录。每个姿势从同一身份依据出发，换背景色或加强 [Meme 感](references/meme-direction.md)时保留人物画法。明确混搭时指定作用对象和段落。[动画制作](references/animation-principles.md)先看关键姿势与节奏，再处理次级运动。
+
+[四个审片工具及命令](references/visual-review.md)共用原有时间表，支持分镜检查、节奏图、跨镜对照和逐帧局部放大。检查只使用现有素材。脚本负责整理证据，画风与动作自然度需要看图和回放。
+
 ## 运行条件与测试范围
 
 - 策划、分镜与返修指引可直接阅读。内嵌选择器构建需要 Node.js，本地浏览器版可直接打开。
 - Blender 可选。操作打开的草稿需要已连接的 Blender MCP 或其他可操作当前会话的接口。独立新建工程可直接调用本机 Blender。随包脚本在 macOS Blender 5.2.2 LTS 后台实测。
+- 审片图另用 Pillow，已列入 requirements.txt。用 `python -m unittest discover -s tests` 测试审片，`npm test` 测试渲染与链接。
 - 可选工具 `scripts/mv.py` 需要 Python 3.9+、NumPy、FFmpeg 和 ffprobe。在 Python 虚拟环境中运行 `python -m pip install -r requirements.txt` 安装分析依赖。支持检测候选瞬态、计算镜头帧数、为已有画面轨混音并抽查音轨偏移。
 - 随包渲染器支持静帧、程序图形、单帧预览、片段与整段导出。原画生成和复杂人物绑定需另备工具。下载包不含《Floomin’ All Day》的歌曲、人物原画、原片或完整工程。
 - 首版用已有工程试跑了 13.92 秒带声样片，验证了跨段截取、局部返修与音轨检查。不同客户端的交互方式和从零创作的效果仍需实际验证。

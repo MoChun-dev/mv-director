@@ -2,10 +2,15 @@
   "width": 1280, "height": 720, "fps": 30,
   "bpm": 120, "start": 0, "duration": 8,
   "colors": ["#0c0d23", "#fff2d5", "#ff4a29", "#5dffe7"],
+  "style": "flat-orbit",
   "shots": [
-    {"at": 0, "text": "ORBIT", "fx": ["push", "dust", "orbit", "title", "exit"]},
-    {"at": 2, "text": "SIGNAL", "fx": ["enter", "rain", "blink", "title"]},
-    {"at": 4, "text": "ECHO", "center": true, "fx": ["hit", "tunnel", "title", "negative"]},
-    {"at": 6, "text": "AFTERIMAGE", "fx": ["hit", "dust", "orbit", "ripples", "title"]}
+    {"at": 0, "text": "ORBIT", "fx": ["push", "dust", "orbit", "title", "exit"],
+     "motif": "planet", "action": "星球逼近，遮挡闭合", "camera": "push", "intensity": 0.35},
+    {"at": 2, "text": "SIGNAL", "fx": ["enter", "rain", "blink", "title"],
+     "action": "遮挡打开后眼睛眨动", "animated": true, "keyPoses": ["睁开", "闭合", "重开"], "intensity": 0.56},
+    {"at": 4, "text": "ECHO", "center": true, "fx": ["hit", "tunnel", "title", "negative"],
+     "action": "隧道击入，短暂反色", "intensity": 0.95},
+    {"at": 6, "text": "AFTERIMAGE", "fx": ["hit", "dust", "orbit", "ripples", "title"],
+     "motif": "planet", "action": "轨道重现，波纹扩散", "intensity": 0.47}
   ]
 }
