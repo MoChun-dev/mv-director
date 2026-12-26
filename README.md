@@ -67,6 +67,12 @@ npm run demo
 
 示意图只供选风格。创作时只采用选中的[画风提示词](references/styles.js)，角色、场景与配色可独立指定。客户端不支持内嵌选择器时，解压后用浏览器打开 `assets/chooser.html`，选好后将需求复制回对话。
 
+## GPT 原画的本地去噪
+
+独立安装 [gpt-anime-denoise](https://github.com/CXP-2024/gpt-anime-denoise) 后，MV Director 制作 GPT 二次元或插画素材时会在动画前调用它。每种画法先由 Agent 对照一张原画，确认线稿和质感后复用参数批量处理。原图保留，尺寸和透明通道自动核对。也可以要求跳过去噪。
+
+[配置与使用](references/denoise.md) · [批处理脚本](scripts/prepare-art.py)。下载包不含第三方 Skill、模型或 PyTorch。没有安装时仍可使用原画完成制作。
+
 ## 画风连续性与审片
 
 [角色设定](references/character-bible.md)和[画法](references/art-direction.md)分别记录。每个姿势从同一身份依据出发，换背景色或加强 [Meme 感](references/meme-direction.md)时保留人物画法。明确混搭时指定作用对象和段落。[动画制作](references/animation-principles.md)先看关键姿势与节奏，再处理次级运动。
