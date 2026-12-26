@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from mv import pcm, RATE
-from review_common import number, save, timeline
+from review_common import save, timeline
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("plan")
@@ -20,12 +20,6 @@ try:
     if len(audio) < max(1, (length-.01)*RATE):
         p.error("音频不足。已截取的片段需加 --excerpt")
     cues = plan.get("lyrics", [])
-    for cue in cues:
-        if not (isinstance(cue, list) and len(cue) == 2 and number(cue[0])
-                and 0 <= cue[0] < length and isinstance(cue[1], str)):
-            p.error("lyrics 使用 [片内秒, 文字]，时间须在片段内")
-    if any(b[0] <= c[0] for c, b in zip(cues, cues[1:])):
-        p.error("歌词时间需递增")
     paths = ["/System/Library/Fonts/Hiragino Sans GB.ttc", "C:/Windows/Fonts/msyh.ttc",
              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"]
     font = a.font or next((s for s in paths if Path(s).exists()), None)

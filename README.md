@@ -71,7 +71,9 @@ npm run demo
 
 [角色设定](references/character-bible.md)和[画法](references/art-direction.md)分别记录。每个姿势从同一身份依据出发，换背景色或加强 [Meme 感](references/meme-direction.md)时保留人物画法。明确混搭时指定作用对象和段落。[动画制作](references/animation-principles.md)先看关键姿势与节奏，再处理次级运动。
 
-[四个审片工具及命令](references/visual-review.md)共用原有时间表，支持分镜检查、节奏图、跨镜对照和逐帧局部放大。检查只使用现有素材。脚本负责整理证据，画风与动作自然度需要看图和回放。
+[四个审片工具及命令](references/visual-review.md)共用原有时间表，支持分镜检查、节奏图、跨镜对照和逐帧局部放大。分镜检查能读片内秒和原曲秒两种时间表，提示重复姿势、意象、运镜和连续同景别。用[动静对照](references/visual-review.md#动静对照)并排看同帧的两种表演，逐镜决定保留哪些动作。脚本只检查标注和整理画面，动作自然度仍需看图和回放。
+
+设计参考了 [Music Video Director](https://github.com/guigulaoshi/music-video-director-skill) 的意象与景别规划、[Musical MV Storyboard](https://github.com/huangserva/musical-mv-storyboard) 的镜头职责与衔接方法，以及 [Ayatsuri 2D](https://github.com/Ayatsuri2D/ayatsuri_2d/blob/main/docs/physics.md) 的发束约束思路。无需安装这些项目。
 
 ## 运行条件与测试范围
 

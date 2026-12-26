@@ -5,12 +5,16 @@
   "style": "flat-orbit",
   "shots": [
     {"at": 0, "text": "ORBIT", "fx": ["push", "dust", "orbit", "title", "exit"],
+     "role": "建立轨道方向", "framing": "全景", "handoff": "遮满后切眼睛", "animated": false,
      "motif": "planet", "action": "星球逼近，遮挡闭合", "camera": "push", "intensity": 0.35},
     {"at": 2, "text": "SIGNAL", "fx": ["enter", "rain", "blink", "title"],
+     "role": "揭示观察者", "framing": "特写", "handoff": "眼睛圆心接隧道", "camera": "固定", "poseId": "eye",
      "action": "遮挡打开后眼睛眨动", "animated": true, "keyPoses": ["睁开", "闭合", "重开"], "intensity": 0.56},
     {"at": 4, "text": "ECHO", "center": true, "fx": ["hit", "tunnel", "title", "negative"],
+     "role": "击中重拍", "framing": "主观远景", "handoff": "隧道收束到轨道", "camera": "冲击", "animated": false,
      "action": "隧道击入，短暂反色", "intensity": 0.95},
     {"at": 6, "text": "AFTERIMAGE", "fx": ["hit", "dust", "orbit", "ripples", "title"],
+     "role": "回到开场，留下余波", "framing": "全景", "camera": "冲击", "animated": false,
      "motif": "planet", "action": "轨道重现，波纹扩散", "intensity": 0.47}
   ]
 }

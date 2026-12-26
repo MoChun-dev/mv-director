@@ -7,6 +7,7 @@ from review_common import timeline
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("plan")
 p.add_argument("--repeat", type=int, default=3, help="Occurrences before suggesting review")
+p.add_argument("--director", action="store_true", help="Review shot purpose, framing, handoff and missing coverage")
 p.add_argument("--strict", action="store_true", help="Exit 1 if any review notes")
 a = p.parse_args()
 if a.repeat < 2:
@@ -34,7 +35,7 @@ for n, s in enumerate(shots, 1):
         note("action", [n], "补上观众能看懂的动作或有意静止的理由")
     if s.get("style") and s["style"] != base and not s.get("styleReason", "").strip():
         note("style", [n], f"画法偏离 {base}，核对角色或确认切换范围")
-    for key in ("image", "motif"):
+    for key in ("image", "motif", "poseId"):
         value = s.get(key, "").strip()
         if value:
             uses[key, value].append(n)
@@ -59,8 +60,31 @@ for left, right in (("verse", "chorus"), ("主歌", "副歌")):
             return sum(v*w for _, v, w in rows) / sum(w for _, _, w in rows)
         if abs(mean(energy[left])-mean(energy[right])) < 0.1:
             note("contrast", [r[0] for r in energy[left]+energy[right]], "主副歌计划强度接近，确认是否刻意")
-coverage = {k: sum(k in s for s in shots) for k in
-            ("action", "camera", "image", "motif", "animated", "intensity", "section")}
+fields = ("action", "camera", "image", "motif", "animated", "intensity", "section",
+          "role", "framing", "handoff", "poseId")
+coverage = {key: sum(key in s and (not isinstance(s[key], str) or bool(s[key].strip()))
+                     for s in shots) for key in fields}
+if a.director:
+    for key, prompt in (("role", "这镜让观众新知道或感受到什么？"),
+                        ("framing", "标明景别，检查连续人脸近景和空镜的安排"),
+                        ("handoff", "下一镜接什么动作、视线或声音？")):
+        missing = [i for i, s in enumerate(shots, 1)
+                   if not s.get(key, "").strip() and not (key == "handoff" and i == len(shots))]
+        if missing:
+            note(key, missing, prompt)
+    for key in ("camera", "motif", "animated"):
+        if not coverage[key]:
+            note("coverage", [], f"未标 {key}，无法核对相关问题")
+    if not (coverage["image"] or coverage["poseId"]):
+        note("coverage", [], "未标 image 或 poseId，无法核对原画复用")
+    first = 0
+    sizes = [s.get("framing", "").strip().lower() for s in shots]
+    for end in range(1, len(sizes)+1):
+        if end == len(sizes) or sizes[first] != sizes[end]:
+            if sizes[first] and end-first >= a.repeat:
+                note("framing", list(range(first+1, end+1)),
+                     f"连续{sizes[first]}，确认是否需要保留同景别、切局部或留空镜")
+            first = end
 print(json.dumps({"shots": len(shots), "baseStyle": base, "fields": coverage, "notes": notes},
                  indent=2, ensure_ascii=False))
 if notes and a.strict:

@@ -87,6 +87,71 @@ class Review(unittest.TestCase):
         self.cli("consistency-sheet", "plan.json", "bad.png", "--video", "cut.mkv", status=2)
         self.assertFalse((self.dir/"bad.png").exists())
 
+    def test_absolute_pairs_and_marks(self):
+        self.plan = {"fps": 10, "start": 12.3, "end": 13.3,
+                     "shots": [[12.3,"静候"], [12.81,"进门", {"role":"相遇","framing":"近景","reviewFrame":6}]],
+                     "lyrics": [[12.4,"风"],[13.1,""]]}
+        result = json.loads(self.cli("storyboard-lint", "plan.json", "--director"))
+        self.assertEqual(result["fields"]["role"], 1)
+        self.assertEqual(next(n for n in result["notes"] if n["code"] == "role")["shots"], [1])
+        with wave.open(str(self.dir/"audio.wav"),"wb") as a:
+            a.setparams((1,2,16000,0,"NONE",""))
+            a.writeframes(bytes(32000))
+        self.cli("cue-map","plan.json","audio.wav","map.png","--excerpt")
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=s=64x64:r=10:d=1",
+                        "-c:v","ffv1","cut.mkv"], cwd=self.dir, check=True)
+        self.cli("consistency-sheet","plan.json","sheet.png","--video","cut.mkv")
+        self.plan["shots"][1][2]["reviewFrame"] = 5
+        self.cli("consistency-sheet","plan.json","bad.png","--video","cut.mkv",status=2)
+
+    def test_ambiguous_and_invalid_times(self):
+        for extra in ({"duration": 2}, {"lyrics": [[0.1,"错位"]]}, {"lyrics":[[2,"越界"]]},
+                      {"shots": [[1,"开场"], {"at":.5}]}, {"shots":[[1,"开场",{"at":0}]]},
+                      {"shots":[[1,"开场"],[1.99,"无帧"]]}, {"end":False}):
+            self.plan = dict({"fps": 10, "start": 1, "end": 2, "shots":[[1,"开场"]]}, **extra)
+            self.cli("storyboard-lint","plan.json",status=2)
+
+    def test_director_coverage_and_repeats(self):
+        self.plan["shots"] = [
+            {"at":i*.2,"action":"持伞","role":"交代天气","framing":size,"poseId":"umbrella",
+             "camera":"固定","handoff":"视线","motif":"雨","animated":False}
+            for i,size in enumerate(["近景","近景","近景","远景"])]
+        result = json.loads(self.cli("storyboard-lint","plan.json","--director","--strict",status=1))
+        warnings = {n["code"]:n["shots"] for n in result["notes"]}
+        self.assertEqual(warnings["framing"],[1,2,3])
+        self.assertEqual(warnings["poseId"],[1,2,3,4])
+        self.assertEqual(result["fields"]["animated"],4)
+        self.assertNotIn("role",warnings)
+
+    def test_templates_and_thin_plan(self):
+        result = json.loads(self.cli("storyboard-lint", ROOT/"assets/timeline-template.json",
+                                     "--director", "--strict"))
+        self.assertEqual(result["fields"]["handoff"], result["shots"]-1)
+        self.plan = {"fps": 30, "start": 9, "end": 12, "shots": [[9, "等待"], [10, "推门"]]}
+        result = json.loads(self.cli("storyboard-lint", "plan.json", "--director"))
+        self.assertTrue(any(n["code"]=="coverage" for n in result["notes"]))
+        self.assertEqual(result["fields"]["motif"], 0)
+        self.assertFalse(any(n["code"]=="motif" for n in result["notes"]))
+
+    def test_motion_pairs(self):
+        for name, rate in (("red",10),("blue",10),("green",12)):
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i",f"color={name}:s=64x64:r={rate}:d=1",
+                            "-c:v","ffv1",f"{name}.mkv"], cwd=self.dir, check=True)
+        args = ["frame-strip","red.mkv","ab.png","0","8","--step","4","--compare"]
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=s=128x64:r=10:d=1",
+                        "-c:v","ffv1","wide.mkv"], cwd=self.dir, check=True)
+        self.cli(*args,"green.mkv",status=2)
+        self.cli(*args,"wide.mkv",status=2)
+        self.cli(*args,"blue.mkv","--cols","3",status=2)
+        self.cli(*args,"blue.mkv","--step","0",status=2)
+        self.cli(*args,"blue.mkv")
+        with Image.open(self.dir/"ab.png") as im:
+            self.assertEqual(im.size,(1596,272))
+            for i in range(4):
+                rgb=im.getpixel((204+i*396,120))
+                self.assertGreater(rgb[2 if i%2 else 0],240)
+        self.cli(*args,"blue.mkv",status=2)
+
     def test_song_offset(self):
         with wave.open(str(self.dir/"song.wav"),"wb") as track:
             track.setparams((1,2,16000,0,"NONE",""))

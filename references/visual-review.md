@@ -4,11 +4,29 @@
 
 ## 同一张时间表
 
-沿用 [timeline.json 示例](../assets/timeline-template.json) 或从 Blender 导出同结构的镜头记录。审片只需 fps、duration、shots 和每镜 at。原曲起点 start 默认 0，at 与歌词时间都用片内秒，第一镜从 0 开始。不要传给工具原曲时间数组 storyboard-template.json。以下为可选字段，缺项按未知处理。
+带时间表的三个审片脚本接受以下两种 JSON，读入时统一到片内秒，不改源文件。
+
+- [标准时间线](../assets/timeline-template.json)用 fps、duration、shots。start 默认 0，每镜 at 与歌词用片内秒，第一镜从 0 开始。镜头起点取最近帧，半帧向上，与随包渲染器一致。
+- 自定义工程用 fps、start、end 和原曲秒数组，第一镜从 start 开始，lyrics 同样用原曲秒。镜头从达到该时间的第一帧开始，适用于按时间阈值切镜的成片。第二项作为动作简述，第三项可加标注。单独的裸数组缺起止时间和帧率，需包成如下对象。此格式只供审片，不能直接传给 render.cjs。
+
+```json
+{
+  "fps": 30, "start": 12, "end": 16,
+  "shots": [
+    [12, "手放下书", {"role":"归还借物","framing":"特写","handoff":"书落桌的声音","motif":"书","poseId":"put-down","camera":"固定","animated":false}],
+    [14, "空椅子停留", {"role":"交代人已离开","framing":"全景","camera":"固定","animated":false}]
+  ],
+  "lyrics": [[12.2,"再见"],[14.6,""]]
+}
+```
+
+不要混用两种时基。旧工程只有时间和镜头名时，可在同目录的审片副本中根据实际画面或代码补标，保留源时间和相对路径。以下为可选字段，缺项按未知处理。
 
 | 字段 | 用途 |
 | --- | --- |
 | 顶层 style、每镜 style / styleReason | 主画法 ID 与有意切换的依据。背景色板、表情和文字特效变化不换 ID |
+| role / framing / handoff | 每镜的用途、统一命名的景别和衔接线索。末镜可省略 handoff |
+| poseId | 同一原画或图集内同一姿势用同一标识，换裁剪后仍保留。不同姿势可以共用同一个 image 文件 |
 | action / camera / motif | 可读动作或停留理由、运镜名、重复意象名。相同对象统一命名 |
 | animated / keyPoses | 有角色表演时标 true，列实际姿势名数组。纯推镜不标 |
 | section / intensity | 主歌、副歌或 verse、chorus。0–1 的预期视觉强度由创作者或 Agent 标注 |
@@ -19,11 +37,12 @@
 ## 先看全片
 
 ```sh
-python scripts/storyboard-lint.py timeline.json
+python scripts/storyboard-lint.py timeline.json --director
 python scripts/cue-map.py timeline.json song.wav build/cues.png
 python scripts/consistency-sheet.py timeline.json build/board.png
 ```
 
+- 多镜头制作前用 --director 核对用途、景别、交接、连续同景别及缺失的检查依据。查看 fields 覆盖数。未标的原画、意象和运镜不能靠脚本自动识别。对照画面，确认每次复用增加了什么，或记录有意保持的理由，再继续制作。没有相应内容就略过，不填虚构数据消除提示。
 - 分镜检查读取字段，输出镜号、覆盖数量和建议。缺动作、未说明的画法变化、重复原画或意象、连续类似运镜和缺关键姿势都值得复查。同一意象只比较已标注的名称。重复默认从 3 次提醒，可用 --repeat 调整。已标注主副歌的时长加权平均强度相差不足 0.1 时提示确认意图。非法时间线返回 2，审美提示默认不拦截，--strict 下有建议返回 1。无提示也不能判定画风一致。
 - 节奏图把相对音量 RMS、切镜、歌词与计划视觉强度放在同一时间轴上。音频若已截到片段起点，加 --excerpt 避免重复截取。中文缺字用 --font 指定字体文件。长句按列宽截短，密集处回看时间表。音量峰不一定是重拍，卡点仍需听看。
 - 全片分镜墙先检查景别、视线、色彩、意象和表演是否递进。每页最多 100 镜，长片用 --first 101 --count 100 等继续，检查跨页衔接时留一镜重叠。缺图时如实记录，不能用无关图片补位。
@@ -40,3 +59,13 @@ python scripts/frame-strip.py cut.mp4 build/detail.png 88 94 --native --crop 440
 - 视频须从项目 0 秒开始，按时间表帧率恒帧导出。默认取每镜中间帧，图下注明镜号、镜头起点与取样帧号。中点被遮时用 reviewFrame。--crops 按镜头取框，未指定的镜头保留全画面。比较人脸时以相近头部占比取框，对照本片母图看眼线、比例、阴影、衣领和发型。明确要求只借节奏的参考片不作画风标准。
 - 逐帧条按解码顺序，含首不含尾，每次 1–100 帧。--native 保留原像素，适合局部。用它查看接触前后、眨眼、手部与转场边缘。停留帧不去重。可变帧率素材不能直接拿帧号除帧率算时间。
 - 实际打开这些图。记录镜号、可见问题和处理决定，局部修正后按同一时间段复查相邻镜头，再[原速有声验收](quality-control.md)。不要把脚本运行成功写成审美验收通过。
+
+## 动静对照
+
+只比较需要判断的局部。用同一段原画、同一机位和帧率，输出关掉该动作的 A 版和打开的 B 版，也可以用返修前后两版。不要混用不同起点、变速或不同画幅的片段。
+
+```sh
+python scripts/frame-strip.py still.mp4 build/hair.png 30 54 --compare moving.mp4 --step 4 --crop 440 220 400 260 --native --cols 4
+```
+
+每对左 A 右 B，标签为视频零基帧号。--step 默认 1，增大后只用于找范围，穿帮点再逐帧看。对照图用偶数列，最多 50 对。脚本核对平均帧率和首对画面的像素尺寸，时间起点和构图需自行确认。看清静态轮廓、动作意图和遮挡后，再按原速复看选中版本及前后切点。记录镜号、保留或撤掉的动作和理由。导出后从最终文件核对指定保留项。

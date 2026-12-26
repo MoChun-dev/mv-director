@@ -3,7 +3,9 @@
   "start": 0, "duration": 4, "bpm": 100,
   "colors": ["#141323", "#fff8ef", "#ffa331", "#8875ec"],
   "shots": [
-    {"at": 0, "fx": ["push", "dust"]},
-    {"at": 2.4, "fx": ["hit", "title"], "center": true, "text": "TITLE"}
+    {"at": 0, "fx": ["push", "dust"], "camera": "push", "framing": "全景",
+     "action": "尘粒飘过", "motif": "尘粒", "role": "交代空间", "handoff": "推到标题位置", "animated": false},
+    {"at": 2.4, "fx": ["hit", "title"], "center": true, "text": "TITLE", "camera": "冲击", "framing": "特写",
+     "action": "标题落定", "role": "重音揭题", "animated": false}
   ]
 }
