@@ -37,6 +37,7 @@ function validate(p) {
       p.beats.some((t, i) => !Number.isFinite(t) || t < 0 || t >= duration || (i && t <= p.beats[i - 1])))
   )
     throw Error('beats must increase in local seconds inside the excerpt')
+  const frames = Math.ceil(duration * fps - 1e-9)
   if (
     p.energy !== undefined &&
     (!Array.isArray(p.energy) ||
@@ -45,7 +46,6 @@ function validate(p) {
   )
     throw Error('One normalized energy value per frame')
   let prev = -1
-  const frames = Math.ceil(duration * fps - 1e-9)
   for (const shot of shots) {
     const f = Math.round(shot.at * fps)
     if (!Number.isFinite(shot.at) || shot.at >= duration || f <= prev || f >= frames)

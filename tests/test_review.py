@@ -27,6 +27,37 @@ class Review(unittest.TestCase):
         self.assertEqual(r.returncode, status, r.stderr or r.stdout)
         return r.stdout
 
+    def test_vocal_lyric_preflight(self):
+        def check(status=0):
+            result = self.cli("storyboard-lint", "plan.json", "--director", "--check-lyrics",
+                              status=status)
+            if not status:
+                return json.loads(result)["lyrics"]
+
+        self.plan["lyrics"] = []
+        check(2)  # A missing classification is not an instrumental.
+        self.plan["hasVocals"] = True
+        check(2)
+        self.plan["lyrics"] = [[.1, "  "]]
+        check(2)
+        self.plan["lyrics"] = [[.1, "Test"], [.9, ""]]
+        self.assertEqual(check()["lines"], [dict(cue=1, first=1, end=9, shots=[1, 2])])
+        self.plan["typography"] = {"cues": []}
+        check(2)  # Empty override masks timed lyrics.
+        self.plan["typography"] = {"enter": "cut", "exit": "cut"}
+        check(2)
+        self.plan["lyricMode"] = "static"
+        self.assertEqual(check()["mode"], "static")
+        self.plan.update(lyricMode="off", lyrics=[])
+        self.assertFalse(check()["lines"])
+        del self.plan["lyricMode"]
+        self.plan["hasVocals"] = False
+        self.assertEqual(check()["mode"], "off")
+        self.plan.update(hasVocals=True, typography={"cues": [
+            dict(at=.5, end=.9, text="Test", enter="cut", exit="cut",
+                 tokens=["Te", "st"], onsets=[.5, .7])]})
+        self.assertEqual(check()["lines"][0]["shots"], [2])
+
     def test_warnings_and_explicit_changes(self):
         self.plan["shots"] = [
             {"at": i*.3, "image": "frame.png", "camera": cam, "motif": "cloud",

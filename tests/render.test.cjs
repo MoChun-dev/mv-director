@@ -153,3 +153,33 @@ test('JIZURA honors text timing, shot-independent seeking, occlusion and portrai
   plan.typography.cues[0].tokens = ['bad']
   await assert.rejects(frame('front'), /tokens/)
 })
+
+test('vocal lyrics render by default, move, clear and respect explicit overrides', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-lyrics-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'plan.json')
+  const plan = {
+    ...template, width: 320, height: 180, fps: 24, duration: 2,
+    shots: [{ at: 0, fx: [] }], energy: Array(48).fill(0),
+    hasVocals: true, lyrics: [[0.25, 'Test'], [1.5, '']],
+  }
+  async function pixels(patch) {
+    fs.writeFileSync(file, JSON.stringify({ ...plan, ...patch }))
+    const p = await project(file)
+    return (frame) => Buffer.from(p.draw(frame).data())
+  }
+  const auto = await pixels({})
+  const blank = auto(0)
+  assert.notDeepEqual(auto(9), auto(22))
+  assert.notDeepEqual(auto(22), blank)
+  assert.deepEqual(auto(36), blank)
+  assert.deepEqual((await pixels({ hasVocals: undefined }))(22), auto(22))
+  assert.deepEqual((await pixels({ hasVocals: false, lyrics: [] }))(22), blank)
+  assert.deepEqual((await pixels({ lyricMode: 'off' }))(22), blank)
+  const still = await pixels({ lyricMode: 'static' })
+  assert.deepEqual(still(7), still(31))
+  assert.notDeepEqual(still(7), blank)
+  for (const patch of [{ lyrics: [] }, { lyrics: [[0, ' ']] }, { typography: { cues: [] } }])
+    await assert.rejects(pixels(patch), /Missing lyrics/)
+  await assert.rejects(pixels({ typography: { enter: 'cut', exit: 'cut' } }), /No lyric motion/)
+})

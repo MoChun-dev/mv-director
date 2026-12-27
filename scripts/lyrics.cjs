@@ -9,11 +9,19 @@ const modes = {
   exit: ['cut', 'shrink', 'scatter'],
 }
 function compile(p, dir) {
-  if (!p.typography) return []
-  const cfg = p.typography
+  const mode = p.lyricMode
+  if (mode !== undefined && !['dynamic', 'static', 'off'].includes(mode))
+    throw Error('Invalid lyricMode')
+  if (p.hasVocals !== undefined && typeof p.hasVocals !== 'boolean')
+    throw Error('hasVocals must be a boolean')
+  if (mode === 'off' || (p.hasVocals === false && !mode)) return []
+  const required = p.hasVocals || mode || p.lyrics?.some((row) => row[1]?.trim())
+  if (!p.typography && !required) return []
+  const cfg = p.typography || {}
   const cues =
     cfg.cues ?? p.lyrics?.map(([at, text], i) => ({ at, text, end: p.lyrics[i + 1]?.[0] ?? p.duration }))
-  if (!Array.isArray(cues)) throw Error('Provide typography.cues or lyrics')
+  if (!Array.isArray(cues) || (required && !cues.some((cue) => cue.text?.trim())))
+    throw Error('Missing lyrics: provide non-empty typography.cues or timed lyrics')
   const families = GlobalFonts.families.map((f) => f.family)
   let font =
     cfg.font ??
@@ -24,7 +32,7 @@ function compile(p, dir) {
     if (!fs.existsSync(file) || !GlobalFonts.registerFromPath(file, font)) throw Error('Cannot register font')
   } else if (font && !families.includes(font)) throw Error('Font unavailable: ' + font)
   const portrait = p.height > p.width
-  return cues.flatMap((row, id) => {
+  const compiled = cues.flatMap((row, id) => {
     const a = {
       enter: 'pop',
       hold: 'still',
@@ -45,6 +53,8 @@ function compile(p, dir) {
     )
       throw Error('Invalid text interval ' + id)
     if (!row.text.trim()) return []
+    if (mode === 'static')
+      Object.assign(a, { enter: 'cut', hold: 'still', exit: 'cut', onsets: undefined })
     for (const [key, ids] of Object.entries(modes))
       if (!ids.includes(a[key])) throw Error('Invalid ' + key + ' at cue ' + id)
     if (
@@ -81,6 +91,11 @@ function compile(p, dir) {
       throw Error('Text easing exceeds cue')
     return [{ ...a, font: font || 'sans-serif', glyphs, id, dur, inDur, outDur }]
   })
+  if (required && mode !== 'static' && !compiled.some((a) =>
+    a.enter !== 'cut' || a.hold !== 'still' || a.exit !== 'cut' ||
+    a.onsets?.some((time) => time > a.onsets[0])
+  )) throw Error('No lyric motion: add dynamics or specify lyricMode "static"')
+  return compiled
 }
 function paint(c, cues, layer, s, record) {
   const { t, w, h } = s

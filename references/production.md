@@ -6,11 +6,12 @@
 
 ```sh
 python3 scripts/score.py work/plan.json work/song.wav --out work/score.json --merge work/timed.json
-python3 scripts/storyboard-lint.py work/timed.json --director
+python3 scripts/storyboard-lint.py work/timed.json --director --check-lyrics
 node scripts/export.cjs work/timed.json work/cut.mp4
 python3 scripts/diagnose.py work/timed.json work/cut.mp4 --radius 5
 ```
 
+- 先听实际版本，在 plan 标明 `hasVocals`，有演唱就准备[动态歌词](typography.md)。分镜和导出都执行歌词检查，失败先修。自编渲染、Blender 同样核对最终合成层。听辨用于判断情绪和核实唱句，score 用于量化节奏。长曲变速、复杂混音或无时间戳的密集唱词，可按需用额外分析、人声分离或对齐工具，复听校正后再采用。
 - 给完整音源，按 plan 的 start、duration 截取。若音频已裁好，start 设 0。score 可单独运行，分析两种[时间表](visual-review.md)。--merge 只写同目录下新的片内秒对象时间表，保留原始引用。已有 beats 优先，除非明确要 --replace-beats。拍表为片内秒，不含终点。用 beats 驱动节奏，用逐帧 energy 控制环境变化。可直接看 [tide](../effects/environment/index.cjs) 的日轮光线。
 - 自动节拍依据频谱变化、周期相关和瞬态间距估算。intervalBpm 是邻拍换算，漏拍、复合节奏、换拍、停顿会有半速或倍速误差。barCandidates 按 meter（默认 4）推测小节起点。sections 依据能量分界，rests 是低能量候选。不要从这些字段直接断定主副歌或歌词起音。静音或证据不足时保留 unknown，不用固定 BPM 冒充测量。用[听辨方法](music-analysis.md)核对后再锁拍。
 - 诊断使用同帧率、同范围、恒帧率的导出片。accents 仍用镜内帧号，可加 targetFrame 指明期望命中的**片内绝对帧**。未指定则找最近拍。弱起、切分音、故意抢拍要按实际目标标。无标记时只报变化最大的帧。变速音频先检查版本和[音画偏移](timeline.md)。

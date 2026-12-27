@@ -2,13 +2,15 @@
 import argparse
 from collections import defaultdict
 import json
-from review_common import timeline
+import math
+from review_common import timeline, number
 from scene_review import scene_notes
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("plan")
 p.add_argument("--repeat", type=int, default=3, help="Occurrences before suggesting review")
 p.add_argument("--director", action="store_true", help="Review staging, beat actions, camera and coverage")
+p.add_argument("--check-lyrics", action="store_true", help="Require vocal status and check the lyric track")
 p.add_argument("--strict", action="store_true", help="Exit 1 if any review notes")
 a = p.parse_args()
 if a.repeat < 2:
@@ -66,6 +68,64 @@ fields = ("action", "camera", "image", "motif", "animated", "intensity", "sectio
 coverage = {key: sum(key in s and (not isinstance(s[key], str) or bool(s[key].strip()))
                      for s in shots) for key in fields}
 extra = {}
+
+
+def check_lyrics():
+    """Compare the effective text intervals with the shot grid, not audio or pixels."""
+    vocals = plan.get("hasVocals")
+    mode = plan.get("lyricMode", "dynamic" if vocals else "off")
+    if type(vocals) is not bool:
+        raise ValueError("请先试听并填写布尔值 hasVocals，不能由空歌词推断为无演唱")
+    if mode not in ("off", "static", "dynamic"):
+        raise ValueError("lyricMode 应为 dynamic、static 或 off")
+    if mode == "off":
+        return {"mode": mode, "lines": []}
+    cfg = plan.get("typography", {})
+    if not isinstance(cfg, dict):
+        raise ValueError("typography 应为对象")
+    rows = cfg.get("cues")
+    if rows is None:
+        raw = plan.get("lyrics", [])
+        rows = [dict(at=t, text=text, end=raw[i+1][0] if i+1 < len(raw) else plan["duration"])
+                for i, (t, text) in enumerate(raw)]
+    if not isinstance(rows, list):
+        raise ValueError("typography.cues 应为数组")
+    lines = []
+    moving = False
+    fps = plan["fps"]
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            raise ValueError(f"第 {i} 条歌词缺少文字")
+        start, end = row.get("at"), row.get("end")
+        if not (number(start) and number(end) and 0 <= start < end <= plan["duration"]):
+            raise ValueError(f"第 {i} 条歌词时间无效")
+        if not row["text"].strip():
+            continue
+        first, last = math.ceil(start*fps), math.ceil(end*fps)
+        if first >= last:
+            raise ValueError(f"第 {i} 条歌词没有可见帧")
+        style = {**cfg, **row}
+        onsets = row.get("onsets", [])
+        if not isinstance(onsets, list) or not all(number(t) and start <= t < end for t in onsets):
+            raise ValueError(f"第 {i} 条歌词词级时间无效")
+        moving |= (style.get("enter", "pop") != "cut" or style.get("hold", "still") != "still"
+                   or style.get("exit", "shrink") != "cut" or len(set(onsets)) > 1)
+        ids = [n for n, shot in enumerate(shots, 1) if shot["frame"] < last and shot["end"] > first]
+        lines.append(dict(cue=i, first=first, end=last, shots=ids))
+    if not lines:
+        raise ValueError("歌词轨为空，核对 lyrics 或优先使用的 typography.cues")
+    if mode == "dynamic" and not moving:
+        raise ValueError("全轨静态，请补动态排字。用户指定静态时设 lyricMode 为 static")
+    return {"mode": mode, "lines": lines}
+
+
+if a.check_lyrics or (a.director and ("hasVocals" in plan or "lyricMode" in plan)):
+    try:
+        extra["lyrics"] = check_lyrics()
+    except ValueError as e:
+        p.error(str(e))
+elif a.director and ("audio" in plan or plan.get("lyrics") == []):
+    note("vocals", [], "试听后标记 hasVocals 并运行 --check-lyrics，空轨不能说明无人声")
 if a.director:
     try:
         extra["accents"] = scene_notes(shots, a.repeat, note, plan["fps"])
