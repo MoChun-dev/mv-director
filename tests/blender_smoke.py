@@ -7,6 +7,7 @@ import tempfile
 import wave
 
 import bpy
+from mathutils import Vector
 
 root = Path(__file__).resolve().parents[1]
 guard = runpy.run_path(str(root / "scripts/blender_project.py"))
@@ -91,3 +92,17 @@ with tempfile.TemporaryDirectory() as tmp:
     scene = reopen(Path(check["backup"]))
     assert "manual" in scene.timeline_markers and render(scene, 30) == before
     print("PASS: first save, source offset, relative media, dirty save, scoped edit, reopen and rollback")
+
+flight = runpy.run_path(str(root / "scripts/blender_camera.py"))["flight"]
+scene = bpy.data.scenes.new("Tracking check")
+bpy.context.window.scene = scene
+keys = [(1, (0, -5, 2), (0, 0, 2), 24, 0), (25, (0, -2, 1), (0, 2, 1), 35, 5)]
+rejects(flight, scene, keys[::-1])
+assert not scene.objects
+cam = flight(scene, keys)
+assert scene.camera is None
+for f, pos, aim, lens, roll in keys:
+    scene.frame_set(f)
+    assert tuple(cam.location) == pos and cam.data.lens == lens
+    assert (cam.rotation_quaternion @ Vector((0, 0, -1))).y > .999
+print("PASS: editable tracking camera, keyed poses, focal length, no camera switch")

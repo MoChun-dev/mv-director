@@ -79,3 +79,9 @@ blender -b --factory-startup --app-template Video_Editing --python-exit-code 1 -
 ```sh
 blender -b --factory-startup --app-template Video_Editing --python-exit-code 1 -P tests/blender_smoke.py
 ```
+
+## 从静帧预演到动态空间
+
+分镜条带用于定时。按[镜头选型](cinematography.md)需要穿越或绕行时，在工程里另建镜头场景并接到剪辑轨，先用低成本几何预演。分开管理人物、环境、前景和相机，确认最终输出确实取到活动场景，避免原来的全屏静帧遮住动画。
+
+可加载 [blender_camera.py](../scripts/blender_camera.py) 的 flight(scene, keys, name)。每个关键姿势依次填场景帧、机位 xyz、注视点 xyz、焦距毫米、滚转角度。它新建可编辑相机，不切换当前相机或保存。注视点只在关键帧求解，检查中途视线，避免垂直极点。按本工程帧率把镜内第 0 帧换成场景起始帧。见[独立工程](../examples/tide/README.md)，勿在用户草稿中执行示例建片脚本。

@@ -6,15 +6,23 @@
   "shots": [
     {"at": 0, "text": "ORBIT", "fx": ["push", "dust", "orbit", "title", "exit"],
      "role": "建立轨道方向", "framing": "全景", "handoff": "遮满后切眼睛", "animated": false,
+     "sceneMode":"2d", "sceneAction":"轨道分层旋绕，遮挡上下收拢",
+     "accents":[{"frame":59,"via":"hold","event":"快门完全合拢，画面停成单色"}],
      "motif": "planet", "action": "星球逼近，遮挡闭合", "camera": "push", "intensity": 0.35},
     {"at": 2, "text": "SIGNAL", "fx": ["enter", "rain", "blink", "title"],
      "role": "揭示观察者", "framing": "特写", "handoff": "眼睛圆心接隧道", "camera": "固定", "poseId": "eye",
+     "sceneMode":"2d", "sceneAction":"斜雨按远近分速掠过",
+     "accents":[{"frame":25,"via":"action","event":"上下眼睑闭合"}],
      "action": "遮挡打开后眼睛眨动", "animated": true, "keyPoses": ["睁开", "闭合", "重开"], "intensity": 0.56},
     {"at": 4, "text": "ECHO", "center": true, "fx": ["hit", "tunnel", "title", "negative"],
      "role": "击中重拍", "framing": "主观远景", "handoff": "隧道收束到轨道", "camera": "冲击", "animated": false,
+     "sceneMode":"2d", "sceneAction":"方框沿透视线向外冲，文字落到中心",
+     "accents":[{"frame":0,"via":"space","event":"眼睛圆心切入方形隧道","shake":true}],
      "action": "隧道击入，短暂反色", "intensity": 0.95},
-    {"at": 6, "text": "AFTERIMAGE", "fx": ["hit", "dust", "orbit", "ripples", "title"],
-     "role": "回到开场，留下余波", "framing": "全景", "camera": "冲击", "animated": false,
+    {"at": 6, "text": "AFTERIMAGE", "fx": ["dust", "orbit", "ripples", "title"],
+     "role": "回到开场，留下余波", "framing": "全景", "camera": "固定", "animated": false,
+     "sceneMode":"2d", "sceneAction":"环形回声从星球下方向两侧扩散",
+     "accents":[{"frame":0,"via":"cut","event":"方框切回圆轨道，底部出现倒影"}],
      "motif": "planet", "action": "轨道重现，波纹扩散", "intensity": 0.47}
   ]
 }

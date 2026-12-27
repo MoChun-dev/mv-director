@@ -1,0 +1,14 @@
+{
+  "width":1280, "height":720, "fps":24, "duration":3, "bpm":120,
+  "beats":[0,0.5,1,1.5,2,2.5],
+  "colors":["#112645","#ffeed0","#ff493d","#5acbc6"],
+  "shots":[{
+    "at":0,"role":"把落日化成海报","action":"潮峰轮流抬起，切碎日影","framing":"远景",
+    "camera":"固定","animated":false,"poseId":"disc","motif":"落日",
+    "sceneMode":"2d","sceneAction":"日轮升起后停住，潮峰交替切碎反光",
+    "accents":[{"frame":0,"via":"cut","event":"从空间切到同构图的平面日轮"},
+               {"frame":12,"via":"scene","event":"太阳从浪后完整升起"},
+               {"frame":24,"via":"scene","event":"飞鸟从日心散开"}],
+    "bgFx":["tide"],"fx":[]
+  }]
+}

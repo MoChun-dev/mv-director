@@ -4,6 +4,12 @@
 
 [下载 Skill](https://github.com/MoChun-dev/mv-director/releases/latest/download/mv-director.zip) · [创作者指南](guides/README.md) · [卡点手书技巧](guides/beat-editing.md)
 
+## 从分镜到成片
+
+- [音乐分析与运动诊断](references/production.md)把实际拍点写进时间线，导出后检查动作变化和目标拍的距离。
+- [动态文字示例](examples/lyrics/README.md)用 JIZURA 的入场、保持和退场配方，支持中文分词、前后景和 Blender 可编辑文字轨。第三方模块保留[上游 MIT 许可](vendor/jizura/LICENSE)。
+- [原画队列与任务分工](references/production.md)支持普通时间表和可选的 [CoPulse 协作](references/copulse.md)。生成器由宿主或创作者提供，任务目录可以离线使用。
+
 ## 作品展示 · Floomin’ All Day — Nocturne
 
 [![Floomin’ All Day 封面，点击下载 4K 原片](https://raw.githubusercontent.com/MoChun-dev/mv-director/main/docs/nocturne.jpg)](https://github.com/MoChun-dev/mv-director/releases/download/v0.1.1/Floomin-Nocturne-4K60.mp4)
@@ -55,7 +61,7 @@ npm run demo
 
 在 `build/demo-…/` 里打开 demo.mp4。编辑同目录的 timeline.json 可修改文字、切镜时间和效果。示例含短暂局部反色。
 
-[四秒起步工程](assets/project-template/README.md) · [动效索引](effects/INDEX.md) · [渲染与导出](references/rendering.md) · [提示词模板](prompts/README.md) · [原片镜头表](examples/floomin-all-day/README.md)
+[3D 穿廊与 2D 潮汐练习](examples/tide/README.md) · [四秒起步工程](assets/project-template/README.md) · [动效索引](effects/INDEX.md) · [渲染与导出](references/rendering.md) · [提示词模板](prompts/README.md) · [原片镜头表](examples/floomin-all-day/README.md)
 
 ## 十种画风，可混搭
 
@@ -77,7 +83,7 @@ npm run demo
 
 [角色设定](references/character-bible.md)和[画法](references/art-direction.md)分别记录。每个姿势从同一身份依据出发，换背景色或加强 [Meme 感](references/meme-direction.md)时保留人物画法。明确混搭时指定作用对象和段落。[动画制作](references/animation-principles.md)先看关键姿势与节奏，再处理次级运动。
 
-[四个审片工具及命令](references/visual-review.md)共用原有时间表，支持分镜检查、节奏图、跨镜对照和逐帧局部放大。分镜检查能读片内秒和原曲秒两种时间表，提示重复姿势、意象、运镜和连续同景别。用[动静对照](references/visual-review.md#动静对照)并排看同帧的两种表演，逐镜决定保留哪些动作。脚本只检查标注和整理画面，动作自然度仍需看图和回放。
+[四个审片工具及命令](references/visual-review.md)共用原有时间表，支持分镜检查、节奏图、跨镜对照和逐帧局部放大。分镜检查能读片内秒和原曲秒两种时间表，提示重复姿势、意象、运镜和连续同景别。加 `--director` 还会核对[场景选择](references/cinematography.md)、空间揭示和[镜头冲击密度](references/beat-sync.md)。用[动静对照](references/visual-review.md#动静对照)并排看同帧的两种表演，逐镜决定保留哪些动作。脚本只检查标注和整理画面，动作自然度仍需看图和回放。
 
 设计参考了 [Music Video Director](https://github.com/guigulaoshi/music-video-director-skill) 的意象与景别规划、[Musical MV Storyboard](https://github.com/huangserva/musical-mv-storyboard) 的镜头职责与衔接方法，以及 [Ayatsuri 2D](https://github.com/Ayatsuri2D/ayatsuri_2d/blob/main/docs/physics.md) 的发束约束思路。无需安装这些项目。
 

@@ -50,8 +50,7 @@ async function encode(p, output, from = 0, to = p.duration, sound = true) {
         { encoding: 'utf8' },
       ).trim(),
     )
-    if (Number.isFinite(seconds) && seconds + 0.01 < p.start + to)
-      throw Error('Audio shorter than range')
+    if (Number.isFinite(seconds) && seconds + 0.01 < p.start + to) throw Error('Audio shorter than range')
     args.push(
       '-ss',
       String(p.start + from),
@@ -99,9 +98,10 @@ async function encode(p, output, from = 0, to = p.duration, sound = true) {
 }
 async function main(sound) {
   try {
-    const [file, out, from, to] = process.argv.slice(2)
-    if (!file || !out) throw Error('Usage: timeline.json output.mp4 [fromSeconds toSeconds]')
-    const p = await project(file)
+    const args = process.argv.slice(2)
+    const [file, out, from, to] = args.filter((arg) => arg !== '--no-hit')
+    if (!file || !out) throw Error('Usage: timeline.json output.mp4 [fromSeconds toSeconds] [--no-hit]')
+    const p = await project(file, { noHit: args.includes('--no-hit') })
     await encode(p, out, Number(from ?? 0), Number(to ?? p.duration), sound)
   } catch (e) {
     console.error(e.message)

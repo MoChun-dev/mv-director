@@ -7,8 +7,9 @@
 复制 [时间线模板](../assets/timeline-template.json) 到独立工程目录，例如 work/timeline.json。把有权使用的歌曲放在同目录，在 JSON 顶层加一个 audio 字段，值为文件名。无声试剪可以省略。可按[项目示例](../assets/project-template/README.md)在每个镜头添加 image 字段。
 
 - width、height 是偶数像素，fps 是整数帧率。start 是音源起点秒数，duration 是项目长度秒数。镜头 at 和以下命令的区间都从项目零点起算。原曲 12 至 20 秒的项目用 start = 12、duration = 8，首镜 at = 0。
-- bpm 是固定速度，以项目起点为第一个拍点。非匀速歌曲或弱起段手动指定镜头与命中时间。节拍驱动的图层另按实际拍表修改。镜头起点舍入到最近帧，终点不含。局部导出的起点应对齐一帧。
+- bpm 必填正数。可在顶层写 beats，如 [0.16,0.68,1.15]，填片内每拍秒数，严格递增且小于 duration。拍间线性插值，两端沿最近间距外推。只有一拍时按 bpm 以该拍为零，无拍表时以项目起点为零。beats 驱动取用 beat / phase 的图层，不改变剪辑点。镜头起点舍入到最近帧，终点不含。局部导出的起点应对齐一帧。
 - colors 依次为底色、文字、主强调、辅助强调，使用六位十六进制色值。shots 按 at 严格递增，不得落在同一帧。fx 取自[动效索引](../effects/INDEX.md)。图片与音频相对 JSON 解析，仅使用可信本地素材。图片按填满裁切。
+- 镜内可设 `"bgFx":["rain"],"image":"actor.png","fx":["title"]`。角色图需透明留空，全幅不透明图会遮住背景。sceneMode、sceneAction、accents、impactFrames 只供规划和检查，不会自动创建动效。
 - 这是程序图形和静帧合成工具。角色原画、复杂骨骼、视频图层和歌词识别需要另行准备。已有剪辑工程优先保留其时间和素材关系。
 
 ## 先单帧，再带声片段，最后全段
@@ -20,6 +21,8 @@ node scripts/export.cjs work/timeline.json build/clip.mp4 2 4
 node scripts/export.cjs work/timeline.json build/full.mp4
 node scripts/contact-sheet.cjs build/full.mp4 build/sheet.jpg 0 8 0.5
 ```
+
+要比较内置 hit 的作用，在 render.cjs 或 export.cjs 命令末尾加 `--no-hit` 并换新文件名。外部运镜、已烘焙的震动和普通推镜保持不变。
 
 两个视频入口都接受可选的开始和结束秒数。输出 H.264，带声时混入 AAC。输出路径需未占用。缩略图参数为起点、终点、步长，最多 100 张，标签为请求的采样时刻。逐帧判断请查原视频时间戳。
 

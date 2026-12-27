@@ -80,3 +80,76 @@ test('all local Markdown links resolve inside the distribution', () => {
   }
   check(root)
 })
+
+test('beat markers support pickup, local changes, extrapolation and validation', () => {
+  const { beatAt } = require('../scripts/render.cjs')
+  const beats = [0.25, 0.75, 1.75]
+  assert.equal(beatAt(0, beats, 120), -0.5)
+  assert.equal(beatAt(0.75, beats, 120), 1)
+  assert.equal(beatAt(1.25, beats, 120), 1.5)
+  assert.equal(beatAt(2, beats, 120), 2.25)
+  assert.equal(beatAt(1, [0.5], 120), 1)
+  assert.equal(beatAt(1, [], 120), 2)
+  for (const bad of [[0.5, 0.5], [0.8, 0.6], [-0.1], [8], [null]]) {
+    assert.throws(() => validate({ ...template, beats: bad }))
+  }
+  for (const bad of ['hit', 'push', 'enter', 'exit', 'invalid']) {
+    assert.throws(() => validate({ ...template, shots: [{ at: 0, fx: [], bgFx: [bad] }] }))
+  }
+})
+test('a transparent foreground stays visible, disabling impact preserves other motion', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-layer-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'plan.json')
+  const actor = require('@napi-rs/canvas').createCanvas(320, 180)
+  const c = actor.getContext('2d')
+  c.fillStyle = '#ff00ff'
+  c.fillRect(140, 70, 40, 40)
+  fs.writeFileSync(path.join(dir, 'actor.png'), actor.toBuffer('image/png'))
+  async function sample(fx, beats, noHit = false) {
+    const shots = [{ at: 0, image: 'actor.png', bgFx: ['orbit'], fx }]
+    fs.writeFileSync(file, JSON.stringify({ ...template, width: 320, height: 180, shots, beats }))
+    const p = await project(file, { noHit })
+    return [0, 15].map((f) => Buffer.from(p.draw(f).data()))
+  }
+  const a = await sample([], [0, 0.5, 1])
+  const center = (320 * 90 + 160) * 4
+  assert.deepEqual([...a[0].subarray(center, center + 4)], [255, 0, 255, 255])
+  assert.notDeepEqual(a[1], (await sample([], [0, 0.6, 1.2]))[1])
+  assert.notDeepEqual(a[0], (await sample(['hit'], [0, 0.5, 1]))[0])
+  assert.deepEqual(a, await sample(['hit'], [0, 0.5, 1], true))
+})
+
+test('JIZURA honors text timing, shot-independent seeking, occlusion and portrait', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-jz-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'plan.json')
+  const canvas = require('@napi-rs/canvas').createCanvas(180, 320)
+  const c = canvas.getContext('2d')
+  c.fillStyle = 'red'
+  c.fillRect(0, 0, 180, 320)
+  fs.writeFileSync(path.join(dir, 'actor.png'), canvas.toBuffer('image/png'))
+  const plan = {
+    ...template,
+    width: 180,
+    height: 320,
+    shots: [{ at: 0, image: 'actor.png', fx: [] }],
+    typography: { cues: [{ at: 0.5, end: 2, text: 'Test', enter: 'pop', hold: 'wave', exit: 'scatter' }] },
+  }
+  async function frame(layer) {
+    plan.typography.layer = layer
+    fs.writeFileSync(file, JSON.stringify(plan))
+    const p = await project(file)
+    return (f) => Buffer.from(p.draw(f).data())
+  }
+  const front = await frame('front'),
+    back = await frame('back')
+  const before = front(0),
+    during = front(24)
+  assert.notDeepEqual(before, during)
+  assert.deepEqual(back(24), before)
+  assert.deepEqual(front(60), before)
+  assert.deepEqual(during, front(24))
+  plan.typography.cues[0].tokens = ['bad']
+  await assert.rejects(frame('front'), /tokens/)
+})

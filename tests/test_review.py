@@ -40,6 +40,43 @@ class Review(unittest.TestCase):
         r = json.loads(self.cli("storyboard-lint", "plan.json", "--repeat", "4"))
         self.assertEqual({n["code"] for n in r["notes"]}, {"action", "contrast"})
 
+    def test_director_background_and_shake(self):
+        self.plan["shots"][0].update(sceneMode="3d", sceneAction="推近", camera="3D",
+             accents=[dict(frame=f, via="shake", event="震动") for f in range(3)])
+        self.plan["shots"][1].update(sceneMode="still")
+        r = json.loads(self.cli("storyboard-lint", "plan.json", "--director", "--strict", status=1))
+        self.assertTrue({"sceneAction", "reveal", "still", "impactRun", "shakeOnly"}
+                        <= {n["code"] for n in r["notes"]})
+        self.assertEqual(r["accents"]["shakeOnly"], 3)
+        self.plan["shots"][0]["accents"][2]["frame"] = 5
+        self.cli("storyboard-lint", "plan.json", "--director", status=2)
+
+    def test_spaced_impacts_with_primary_actions(self):
+        self.plan["duration"] = 7
+        self.plan["shots"][1]["at"] = 3
+        for s in self.plan["shots"]:
+            s.update(sceneMode="2d", sceneAction="线变直", impactFrames=[0, 16], fx=["hit"],
+                     accents=[dict(frame=f, via="scene", event="线变直", shake=(f == 0))
+                              for f in [0, 8, 16, 24]])
+        def review():
+            return json.loads(self.cli("storyboard-lint", "plan.json", "--director"))
+        r = review()
+        self.assertEqual(r["accents"], dict(marked=8, withImpact=4, shakeOnly=0, impactCount=4))
+        self.assertEqual([n["code"] for n in r["notes"] if n["code"].startswith("impact")], ["impactDense"])
+        self.plan["shots"][1]["impactFrames"] = [0, 30]
+        self.assertNotIn("impactDense", {n["code"] for n in review()["notes"]})
+        self.plan["shots"][1]["impactFrames"] = [0, 40]
+        self.cli("storyboard-lint", "plan.json", "--director", status=2)
+
+    def test_director_hold_and_physical_reveal(self):
+        self.plan["shots"][0].update(sceneMode="still", stillReason="等铃响", camera="固定",
+            role="等候", framing="全景", handoff="车门", poseId="seat", motif="车", animated=False,
+            accents=[dict(frame=3, via="hold", event="脚步忽然停下")])
+        self.plan["shots"][1].update(sceneMode="3d", sceneAction="车门滑开", camera="穿门",
+            role="揭晓", framing="中景", reveal="车厢空无一人")
+        r = json.loads(self.cli("storyboard-lint", "plan.json", "--director", "--strict"))
+        self.assertEqual(r["notes"], [])
+
     def test_palette_is_independent(self):
         self.plan["shots"][1]["palette"] = "pink"
         r = json.loads(self.cli("storyboard-lint", "plan.json", "--strict"))

@@ -6,3 +6,12 @@
 2. 同一镜最多安排一个主要阅读顺序。用字重、字宽或位置拉开主次。字的移动方向可承接人物视线。
 3. 以手机尺寸原速读一遍，检查亮暗背景、电影黑边、歌词换行和缺字。读不完先减少入场时间。若画面本身已经很忙，保留底部字幕。
 4. 交付记录字体名、可用字形和替代字体。示例 title 只支持单行系统字体。逐词、竖排或双语要单独排版并重看实帧。
+
+## 动态歌词与中外文混排
+
+需要逐字动画时使用 [JIZURA 适配器](../scripts/lyrics.cjs)。先做[中文例片](../examples/lyrics/README.md)的单帧检查。没有 typography 时保持原有渲染。不要让 title 和歌词在同一位置重复。
+
+- 简单用法是在标准时间线顶层添加 `"typography":{"enter":"pop","exit":"shrink"}`，沿用 lyrics 的片内秒和原文字。下一行起点即本行结束，末行到片尾。空字符串清屏。逐词控制时用 typography.cues 覆盖，每项必须有 at、end、text。
+- enter 支持 cut / pop / drop / spin / type，hold 支持 still / wave / breathe，exit 支持 cut / shrink / scatter。inDur、outDur 用秒，相加不能超过该句长度。只有需要强调的字使用强动效。底层配方来自 [JIZURA](../vendor/jizura/README.md)，本地执行，不含浏览器整套自动选型功能。
+- 默认按字素拆分。中文按语义指定 tokens，拼回必须等于原句。onsets 与 tokens 一一对应，用片内秒限定最早出现时间。要在精确起音立刻出现，enter 用 cut。无词级时间时只做句级动画，不虚构对齐结果。
+- layer 选 back 在透明人物后，front 在画面前。x、y 从左上角按画幅比例，size 以短边为单位，color 和 outline 用六位色值。竖屏会重算宽度与默认基线，主动重新断句。字体、字形、遮挡与描边需在目标画幅实测。

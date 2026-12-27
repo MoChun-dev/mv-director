@@ -3,11 +3,12 @@ import argparse
 from collections import defaultdict
 import json
 from review_common import timeline
+from scene_review import scene_notes
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("plan")
 p.add_argument("--repeat", type=int, default=3, help="Occurrences before suggesting review")
-p.add_argument("--director", action="store_true", help="Review shot purpose, framing, handoff and missing coverage")
+p.add_argument("--director", action="store_true", help="Review staging, beat actions, camera and coverage")
 p.add_argument("--strict", action="store_true", help="Exit 1 if any review notes")
 a = p.parse_args()
 if a.repeat < 2:
@@ -64,7 +65,12 @@ fields = ("action", "camera", "image", "motif", "animated", "intensity", "sectio
           "role", "framing", "handoff", "poseId")
 coverage = {key: sum(key in s and (not isinstance(s[key], str) or bool(s[key].strip()))
                      for s in shots) for key in fields}
+extra = {}
 if a.director:
+    try:
+        extra["accents"] = scene_notes(shots, a.repeat, note, plan["fps"])
+    except ValueError as e:
+        p.error(str(e))
     for key, prompt in (("role", "这镜让观众新知道或感受到什么？"),
                         ("framing", "标明景别，检查连续人脸近景和空镜的安排"),
                         ("handoff", "下一镜接什么动作、视线或声音？")):
@@ -85,7 +91,7 @@ if a.director:
                 note("framing", list(range(first+1, end+1)),
                      f"连续{sizes[first]}，确认是否需要保留同景别、切局部或留空镜")
             first = end
-print(json.dumps({"shots": len(shots), "baseStyle": base, "fields": coverage, "notes": notes},
+print(json.dumps({"shots": len(shots), "baseStyle": base, "fields": coverage, **extra, "notes": notes},
                  indent=2, ensure_ascii=False))
 if notes and a.strict:
     raise SystemExit(1)

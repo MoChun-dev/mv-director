@@ -1,0 +1,12 @@
+{
+  "width":1280, "height":720, "fps":24, "duration":6, "bpm":120,"beats":[0,0.5,1,1.5,2,2.5,3,3.5,4,4.5,5,5.5],
+  "colors":["#112645","#ffeed0","#fa493a","#5acbc6"],
+  "shots":[{"at":0,"sceneMode":"2d","sceneAction":"潮水升降，飞鸟从海面散开","bgFx":["tide"],"fx":[],
+    "camera":"固定","role":"让字跟着浪走","action":"日轮升起，海鸟掠过","animated":false,"poseId":"sun","framing":"远景","motif":"海浪",
+    "accents":[{"frame":24,"via":"scene","event":"飞鸟离开日轮"},{"frame":96,"via":"type","event":"最后一句入画"}]}],
+  "typography":{"outline":"#112645","cues":[
+    {"at":0,"end":2,"text":"潮汐来信","enter":"pop","hold":"wave","exit":"scatter","size":0.14},
+    {"at":2,"end":4,"text":"海面写下的字","tokens":["海面","写下","的字"],"onsets":[2,2.45,2.95],"enter":"cut","exit":"shrink"},
+    {"at":4,"end":6,"text":"被风读完","enter":"drop","hold":"breathe","size":0.13}
+  ]}
+}

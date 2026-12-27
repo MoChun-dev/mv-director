@@ -1,0 +1,8 @@
+{
+  "theme": "一封等不到回信的信",
+  "emotionalArc": ["期待", "怀疑", "释然"],
+  "visualRules": {"fixed":["水墨轮廓","人物比例"],"variable":["天气","背景色"]},
+  "motifs":[{"name":"潮水","meaning":"等待","reveal":"结尾退潮"}],
+  "avoid":["每拍自动推近"],
+  "shotNotes":{}
+}

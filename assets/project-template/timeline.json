@@ -3,9 +3,10 @@
   "start": 0, "duration": 4, "bpm": 100,
   "colors": ["#141323", "#fff8ef", "#ffa331", "#8875ec"],
   "shots": [
-    {"at": 0, "fx": ["push", "dust"], "camera": "push", "framing": "全景",
+    {"at": 0, "fx": ["push"], "bgFx": ["dust"], "sceneMode":"2d", "sceneAction":"尘粒从暗处浮出", "camera": "push", "framing": "全景",
      "action": "尘粒飘过", "motif": "尘粒", "role": "交代空间", "handoff": "推到标题位置", "animated": false},
-    {"at": 2.4, "fx": ["hit", "title"], "center": true, "text": "TITLE", "camera": "冲击", "framing": "特写",
+    {"at": 2.4, "fx": ["title"], "bgFx":["ripples"], "sceneMode":"2d", "sceneAction":"水波扩散",
+     "accents":[{"frame":0,"via":"scene","event":"新水纹从中心扩散"}], "center": true, "text": "TITLE", "poseId":"title", "camera": "固定", "framing": "特写",
      "action": "标题落定", "role": "重音揭题", "animated": false}
   ]
 }

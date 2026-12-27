@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { createCanvas, loadImage } = require('@napi-rs/canvas')
+const lyrics = require('./lyrics.cjs')
 const effects = Object.create(null)
 for (const group of [
   'camera',
@@ -30,6 +31,19 @@ function validate(p) {
   if (!Array.isArray(colors) || colors.length !== 4 || !colors.every((x) => /^#[0-9a-f]{6}$/i.test(x)))
     throw Error('Set four #RRGGBB colors')
   if (!Array.isArray(shots) || shots[0]?.at !== 0) throw Error('First shot must start at 0')
+  if (
+    p.beats !== undefined &&
+    (!Array.isArray(p.beats) ||
+      p.beats.some((t, i) => !Number.isFinite(t) || t < 0 || t >= duration || (i && t <= p.beats[i - 1])))
+  )
+    throw Error('beats must increase in local seconds inside the excerpt')
+  if (
+    p.energy !== undefined &&
+    (!Array.isArray(p.energy) ||
+      p.energy.length !== frames ||
+      p.energy.some((v) => !Number.isFinite(v) || v < 0 || v > 1))
+  )
+    throw Error('One normalized energy value per frame')
   let prev = -1
   const frames = Math.ceil(duration * fps - 1e-9)
   for (const shot of shots) {
@@ -38,15 +52,42 @@ function validate(p) {
       throw Error('Shot frames must increase and fit duration')
     if (!Array.isArray(shot.fx) || !shot.fx.every((id) => typeof id === 'string' && effects[id]))
       throw Error('Unknown effect or invalid fx at ' + shot.at)
+    if (
+      shot.bgFx !== undefined &&
+      (!Array.isArray(shot.bgFx) ||
+        !shot.bgFx.every(
+          (id) =>
+            typeof id === 'string' &&
+            Object.hasOwn(effects, id) &&
+            !['hit', 'push', 'enter', 'exit'].includes(id),
+        ))
+    )
+      throw Error('Use registered drawing layers in bgFx at ' + shot.at)
     prev = f
   }
   return frames
 }
 
-async function project(file) {
+// Piecewise beat position, independent of render order. The nearest measured
+// interval carries the pickup/tail. Use BPM only if the grid is unavailable.
+function beatAt(t, beats, bpm) {
+  if (!beats?.length) return (t * bpm) / 60
+  if (beats.length === 1) return ((t - beats[0]) * bpm) / 60
+  let lo = 0,
+    hi = beats.length - 1
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (beats[mid] <= t) lo = mid
+    else hi = mid
+  }
+  return lo + (t - beats[lo]) / (beats[hi] - beats[lo])
+}
+
+async function project(file, { noHit = false } = {}) {
   const p = JSON.parse(fs.readFileSync(file, 'utf8'))
   const frames = validate(p)
   const { width: w, height: h, fps, bpm, shots, colors, start = 0 } = p
+  const cues = lyrics.compile(p, path.dirname(file))
   const resolve = (rel) => path.resolve(path.dirname(file), rel)
   const images = new Map()
   for (const shot of shots) {
@@ -62,16 +103,18 @@ async function project(file) {
     const shot = shots[i],
       end = shots[i + 1]?.frame ?? frames
     const t = frame / fps,
-      beat = (t * bpm) / 60
+      beat = beatAt(t, p.beats, bpm)
     const s = {
       w,
       h,
       unit: Math.min(w / 1280, h / 720),
       shot,
+      energy: p.energy?.[frame] ?? 0,
       colors,
       t,
       beat,
-      phase: beat % 1,
+      phase: beat - Math.floor(beat),
+      localBeat: beat - beatAt(shot.frame / fps, p.beats, bpm),
       local: (frame - shot.frame) / fps,
       progress: (frame - shot.frame) / (end - shot.frame),
       remaining: (end - frame - 1) / fps,
@@ -81,17 +124,13 @@ async function project(file) {
     c.save()
     c.translate(w / 2, h / 2)
     c.save()
-    for (const id of shot.fx) if (['push', 'hit'].includes(id)) effects[id](c, s)
+    for (const id of shot.fx) if (id === 'push' || (id === 'hit' && !noHit)) effects[id](c, s)
+    for (const id of shot.bgFx ?? []) layer(id)
+    lyrics.paint(c, cues, 'back', s)
     const image = images.get(shot.image)
     if (image) {
       const k = Math.max(w / image.width, h / image.height)
-      c.drawImage(
-        image,
-        (-image.width * k) / 2,
-        (-image.height * k) / 2,
-        image.width * k,
-        image.height * k,
-      )
+      c.drawImage(image, (-image.width * k) / 2, (-image.height * k) / 2, image.width * k, image.height * k)
     }
     function layer(id) {
       c.save()
@@ -100,11 +139,12 @@ async function project(file) {
     }
     for (const id of shot.fx) if (!['push', 'hit', 'enter', 'exit'].includes(id)) layer(id)
     c.restore()
+    lyrics.paint(c, cues, 'front', s)
     for (const id of shot.fx) if (['enter', 'exit'].includes(id)) layer(id)
     c.restore()
     return canvas
   }
   return { w, h, fps, frames, start, duration: p.duration, audio: p.audio && resolve(p.audio), draw }
 }
-module.exports = { project, validate, effects }
+module.exports = { project, validate, effects, beatAt }
 if (require.main === module) require('./export.cjs').main(false)

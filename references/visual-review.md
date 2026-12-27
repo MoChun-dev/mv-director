@@ -31,8 +31,12 @@
 | animated / keyPoses | 有角色表演时标 true，列实际姿势名数组。纯推镜不标 |
 | section / intensity | 主歌、副歌或 verse、chorus。0–1 的预期视觉强度由创作者或 Agent 标注 |
 | 顶层 lyrics 或每镜 lyric | 优先用独立起音表，如 `[[0.2,"起句"],[1.8,"下一句"]]`。没有时可按镜头起点标文字 |
+| sceneMode / sceneAction | 2d、2.5d、3d 或 still。写出层间运动或环境状态变化。3d 补 camera 路径及 reveal 揭示，still 补 stillReason 留白理由 |
+| accents / impactFrames | [重音与镜头冲击](beat-sync.md)，用镜内零基帧，后者可录入自编脚本或 Blender 的实际冲击 |
 | proof / image | 优先用合成预览 proof，其次原画 image，相对时间表目录。程序镜头可直接查视频 |
 | reviewFrame / reviewCrop | 视频中的零基绝对帧号，须在本镜内。裁剪框为输入画面左上角起算的 [x,y,宽,高] 像素 |
+
+CoPulse 等工具可能在往返时丢失 sceneMode、bgFx 和 accents 等扩展字段。保留完整时间线，导出到新文件，按镜头身份比对并合并创作者的新修改。镜头变长、缩短或拆分后重新对齐标记，不按旧序号盲目覆盖。
 
 ## 先看全片
 

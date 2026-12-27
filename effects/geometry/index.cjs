@@ -34,13 +34,13 @@ exports.orbit = (c, { t, unit, phase, colors: [ink, paper, hot, cool] }) => {
     }
   }
 }
-exports.tunnel = (c, { w, h, t, beat, colors: [, paper, hot, cool] }) => {
+exports.tunnel = (c, { w, h, t, beat, phase, colors: [, paper, hot, cool] }) => {
   for (let i = 0; i < 26; i++) {
-    const z = (i + 1 - (beat % 1)) / 26
+    const z = (i + 1 - phase) / 26
     const r = (Math.min(w, h) * 0.115) / z
     c.save()
     c.rotate(t * 0.35 + z * 1.9)
-    c.strokeStyle = [paper, hot, cool][(i + 27 - (Math.floor(beat) % 3)) % 3]
+    c.strokeStyle = [paper, hot, cool][(i + 27 - ((Math.floor(beat) % 3 + 3) % 3)) % 3]
     c.lineWidth = r * 0.028
     c.globalAlpha = 1 - z * 0.85
     c.strokeRect(-r, -r, 2 * r, 2 * r)

@@ -1,0 +1,2 @@
+[JIZURA](https://github.com/852wa/JIZURA/tree/4e308abecd8d0fa0b85d0664218aea473aaed690) © 2026 hakoniwa. [MIT](LICENSE).
+motion.cjs combines the beginning of src/01_util.js through J.rs with src/05_anim.js at this revision. The browser namespace is replaced by a local CommonJS export. No fonts, songs or UI are bundled. Only the recipes listed in the [adapter](../../scripts/lyrics.cjs) are wired into this renderer.
