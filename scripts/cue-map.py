@@ -19,7 +19,8 @@ try:
     audio = pcm(a.audio, 0 if a.excerpt else plan.get("start", 0), length)
     if len(audio) < max(1, (length-.01)*RATE):
         p.error("音频不足。已截取的片段需加 --excerpt")
-    cues = plan.get("lyrics", [])
+    rows = plan.get("typography",{}).get("cues")
+    cues = plan.get("lyrics", []) if rows is None else [(r["at"],r["text"]) for r in rows]
     paths = ["/System/Library/Fonts/Hiragino Sans GB.ttc", "C:/Windows/Fonts/msyh.ttc",
              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"]
     font = a.font or next((s for s in paths if Path(s).exists()), None)
@@ -70,7 +71,7 @@ rms = np.sqrt(np.diff(squares[edges]) / np.maximum(1, np.diff(edges)))
 for j, amp in enumerate(rms / max(1e-8, rms.max())):
     v = round(54*amp)
     d.line((left+j,154-v,left+j,154+v), fill=mint)
-if not cues:
+if not cues and rows is None:
     cues = [(s["at"], s["lyric"]) for s in shots if "lyric" in s]
 for i, s in enumerate(shots):
     t = s["at"]
@@ -81,6 +82,12 @@ for i, s in enumerate(shots):
         continue
     d.rectangle((l,226,r-2,282), fill=("#263b53", "#354e68")[i%2])
     text(l+7,241,f"{i+1:02}   {s.get('text') or s.get('action','')}",white,normal,r-l-13)
+    for cue in s.get("accents",[]):
+        f = s["frame"]+cue["frame"]
+        a0, a1 = x(cue.get("targetFrame",f)/plan["fps"]), x(f/plan["fps"])
+        d.line((a0,184,a1,211),fill=orange,width=2)
+        d.ellipse((a1-3,208,a1+3,214),fill=orange)
+        text(a1+5,193,cue["via"],orange,small)
     if "intensity" in s:
         y = 464-round(89*s["intensity"])
         d.rectangle((l,y,r-2,464), fill="#543f37")
@@ -88,8 +95,8 @@ for i, s in enumerate(shots):
 if not cues:
     text(left+7,315,"No lyrics marked", muted, small)
 for i, (t, line) in enumerate(cues):
-    l, r = x(t), x(cues[i+1][0]) if i+1<len(cues) else right
+    l, r = x(t), x(rows[i]["end"]) if rows is not None else (x(cues[i+1][0]) if i+1<len(cues) else right)
     d.line((l,302,l,348), fill=orange,width=2)
     text(l+9,312,line,white,normal,r-l-14)
-text(left,495,"Audio = relative RMS     /     Intensity = planned visual emphasis (0-1)     /     Blank = unmarked",muted,small)
+text(left,495,"Audio = relative RMS    /    Orange stems: sound to visual result    /    Intensity = planned (0-1)",muted,small)
 save(img, a.out)

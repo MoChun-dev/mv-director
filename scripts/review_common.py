@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import subprocess
 import tempfile
+from direction import bind
 from contextlib import contextmanager
 
 
@@ -86,6 +87,7 @@ def timeline(path):
         s["frame"] = prev = f
     for s, e in zip(shots, [s["frame"] for s in shots[1:]] + [end]):
         s["end"] = e
+    bind(p)
     return p
 
 

@@ -98,11 +98,36 @@ async function encode(p, output, from = 0, to = p.duration, sound = true) {
 }
 async function main(sound) {
   try {
-    const args = process.argv.slice(2)
-    const [file, out, from, to] = args.filter((arg) => arg !== '--no-hit')
-    if (!file || !out) throw Error('Usage: timeline.json output.mp4 [fromSeconds toSeconds] [--no-hit]')
-    const p = await project(file, { noHit: args.includes('--no-hit') })
+    const {values,positionals} = require('node:util').parseArgs({
+      allowPositionals:true, options:{'no-hit':{type:'boolean'}, 'no-text':{type:'boolean'},
+        solo:{type:'boolean'},pilot:{type:'string'},trace:{type:'string'},freeze:{type:'string',multiple:true}}
+    })
+    const [file,out] = positionals
+    let [, ,from,to] = positionals
+    if (!file || !out || positionals.length>4)
+      throw Error('Usage: timeline.json output.mp4 [fromSeconds toSeconds] [--pilot plan-review.json] [--no-hit] [--no-text] [--solo] [--freeze id] [--trace new.json]')
+    if (values.pilot) {
+      if (from!==undefined) throw Error('Choose --pilot or a time range')
+      const {pilot,planSha256} = JSON.parse(fs.readFileSync(values.pilot,'utf8')).direction
+      if (planSha256 && require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==planSha256)
+        throw Error('Pilot report does not match this timeline. Rerun storyboard-lint.py')
+      from = pilot.startSeconds
+      to = pilot.endSeconds
+    }
+    const trace = values.trace ? {} : null
+    if (trace && (from !== undefined || fs.existsSync(values.trace) || path.resolve(values.trace)===path.resolve(out)))
+      throw Error('Use --trace with a full export and new separate path')
+    const fps = JSON.parse(fs.readFileSync(file,'utf8')).fps
+    const range = from===undefined ? null : [Math.round(Number(from)*fps),to===undefined?Infinity:Math.ceil(Number(to)*fps-1e-9)]
+    const p = await project(file, {range,noHit:values['no-hit'],solo:values.solo,noText:values['no-text'],
+      freeze:values.freeze,trace})
     await encode(p, out, Number(from ?? 0), Number(to ?? p.duration), sound)
+    if (trace) {
+      const hash = require('node:crypto').createHash('sha256')
+      for await (const buf of fs.createReadStream(out)) hash.update(buf)
+      trace.videoSha256 = hash.digest('hex')
+      fs.writeFileSync(values.trace,JSON.stringify(trace),{flag:'wx'})
+    }
   } catch (e) {
     console.error(e.message)
     process.exitCode = 1

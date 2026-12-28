@@ -70,7 +70,7 @@ def scene_notes(shots, repeat, note, fps):
             if not isinstance(cue, dict):
                 raise ValueError(f"镜头 {i} 的重音应为对象")
             f, via, event = cue.get("frame"), cue.get("via"), cue.get("event", "")
-            if type(f) is not int or not last < f < shot["end"] - shot["frame"]:
+            if type(f) is not int or not 0 <= f < shot["end"] - shot["frame"] or f < last or (f == last and "musicId" not in cue):
                 raise ValueError(f"镜头 {i} 重音需用镜内递增帧号，首帧为 0，不含终点")
             if not isinstance(via, str) or not isinstance(event, str) or type(cue.get("shake", False)) is not bool:
                 raise ValueError(f"镜头 {i} 检查 via / event / shake 的类型")

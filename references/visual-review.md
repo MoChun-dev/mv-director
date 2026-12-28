@@ -28,7 +28,9 @@
 | role / framing / handoff | 每镜的用途、统一命名的景别和衔接线索。末镜可省略 handoff |
 | poseId | 同一原画或图集内同一姿势用同一标识，换裁剪后仍保留。不同姿势可以共用同一个 image 文件 |
 | action / camera / motif | 可读动作或停留理由、运镜名、重复意象名。相同对象统一命名 |
-| animated / keyPoses | 有角色表演时标 true，列实际姿势名数组。纯推镜不标 |
+| animated / keyPoses | 有角色表演时标 true，列不同的实际姿势。人物有意定格时用 stillReason 说明 |
+| motionParts / contactFrames / reactionRequired | [动作验收](motion-review.md)核对局部曲线、接触帧和反馈。可用 --motion 传入实测数据 |
+| cameraReason / depthReason | 分开说明运镜揭示与人物纵深位移依据 |
 | section / intensity | 主歌、副歌或 verse、chorus。0–1 的预期视觉强度由创作者或 Agent 标注 |
 | 顶层 lyrics 或每镜 lyric | 优先用独立起音表，如 `[[0.2,"起句"],[1.8,"下一句"]]`。没有时可按镜头起点标文字 |
 | sceneMode / sceneAction | 2d、2.5d、3d 或 still。写出层间运动或环境状态变化。3d 补 camera 路径及 reveal 揭示，still 补 stillReason 留白理由 |
@@ -37,6 +39,17 @@
 | reviewFrame / reviewCrop | 视频中的零基绝对帧号，须在本镜内。裁剪框为输入画面左上角起算的 [x,y,宽,高] 像素 |
 
 CoPulse 等工具可能在往返时丢失 sceneMode、bgFx 和 accents 等扩展字段。保留完整时间线，导出到新文件，按镜头身份比对并合并创作者的新修改。镜头变长、缩短或拆分后重新对齐标记，不按旧序号盲目覆盖。
+
+## 盲看与画法对照
+
+```sh
+python scripts/consistency-sheet.py plan.json order.png --blind
+python scripts/consistency-sheet.py plan.json look.png --look --first 1 --count 5
+```
+
+两项都能加 --video 指定同帧率的成片。--blind 只放顺序号，先给没读过梗概的人或独立评审看，记录看到的动作和关系，允许答看不清。没有独立评审就注明自审。不要把评审当成必须请创作者批准。代表帧用于查信息顺序，另在原速剪辑里核实停留够不够。
+
+--look 每页最多 12 镜。单镜优先，其次用顶层。同一层优先用 artBible，未填时也识别直接写在该层的 styleMaster。styleMaster 指向画法母图，artBible.reviewCrop 与各镜 reviewCrop 用同一语义范围和宽高比，取相同特征作基准（比如耳根至鼻尖），据实填写各自像素坐标。彩色全图、灰度、局部逐行对比。局部不适用则空着，程序不猜，也不判好坏。原画和成片裁剪坐标可能不同。同页不能混用不同母图或局部。换母图或画法分组各做一张独立对照表，只有抽检原画时可另建小时间表，依次列出相应 image。
 
 ## 先看全片
 
@@ -56,11 +69,13 @@ python scripts/consistency-sheet.py timeline.json build/board.png
 ```sh
 python scripts/consistency-sheet.py timeline.json build/cut.png --video cut.mp4
 python scripts/consistency-sheet.py timeline.json build/faces.png --video cut.mp4 --crops
+python scripts/consistency-sheet.py timeline.json build/joins.png --video cut.mp4 --cuts
 python scripts/frame-strip.py cut.mp4 build/cutpoint.png 56 64
 python scripts/frame-strip.py cut.mp4 build/detail.png 88 94 --native --crop 440 220 400 260 --cols 3
 ```
 
 - 视频须从项目 0 秒开始，按时间表帧率恒帧导出。默认取每镜中间帧，图下注明镜号、镜头起点与取样帧号。中点被遮时用 reviewFrame。--crops 按镜头取框，未指定的镜头保留全画面。比较人脸时以相近头部占比取框，对照本片母图看眼线、比例、阴影、衣领和发型。明确要求只借节奏的参考片不作画风标准。
+- --cuts 从 --first 指定的前镜开始，每行一个切点的四帧，每页最多 25 个切点。检查前镜如何引导下一镜的观看位置、动作方向和停顿。极短镜没有足够前后余量时保留重复帧。
 - 逐帧条按解码顺序，含首不含尾，每次 1–100 帧。--native 保留原像素，适合局部。用它查看接触前后、眨眼、手部与转场边缘。停留帧不去重。可变帧率素材不能直接拿帧号除帧率算时间。
 - 实际打开这些图。记录镜号、可见问题和处理决定，局部修正后按同一时间段复查相邻镜头，再[原速有声验收](quality-control.md)。不要把脚本运行成功写成审美验收通过。
 

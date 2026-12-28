@@ -58,7 +58,7 @@ def diagnose(p, diff, radius):
                 reason='review-hold-or-entry'
             elif target is None:
                 reason='mark-target'
-            elif abs(target-at)>1:
+            elif abs(target+cue.get("offsetFrames",0)-at)>1:
                 reason='review-cut' if cut else 'review-keyframe'
             elif score<.012:
                 reason='review-contrast-or-ROI'
@@ -67,6 +67,9 @@ def diagnose(p, diff, radius):
             else:
                 reason='review-staging'
             rows.append(dict(shot=i,frame=at,target=target,peak=peak,change=round(float(score),4),
+                via=cue.get("via"), musicId=cue.get("musicId"), event=cue.get("event"),
+                plannedOffset=at-target if target is not None else None,
+                deltaFromPlan=peak-at if score>=.012 and peak is not None else None,
                 deltaFrames=peak-target if score>=.012 and target is not None else None,
                 next=reason,previewFrames=[max(0,at-radius),min(len(diff),at+radius+1)]))
     return dict(frames=len(diff),events=rows,coverage="marked" if rows else "mark-accents",

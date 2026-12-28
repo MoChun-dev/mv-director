@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { createCanvas, loadImage } = require('@napi-rs/canvas')
 const lyrics = require('./lyrics.cjs')
+const { stage } = require('./stage.cjs')
 const effects = Object.create(null)
 for (const group of [
   'camera',
@@ -83,18 +84,35 @@ function beatAt(t, beats, bpm) {
   return lo + (t - beats[lo]) / (beats[hi] - beats[lo])
 }
 
-async function project(file, { noHit = false } = {}) {
+async function project(file, { noHit = false, solo = false, noText = false, trace = null, freeze = [], range = null } = {}) {
   const p = JSON.parse(fs.readFileSync(file, 'utf8'))
   const frames = validate(p)
   const { width: w, height: h, fps, bpm, shots, colors, start = 0 } = p
   const cues = lyrics.compile(p, path.dirname(file))
   const resolve = (rel) => path.resolve(path.dirname(file), rel)
   const images = new Map()
-  for (const shot of shots) {
-    shot.frame = Math.round(shot.at * fps)
-    if (shot.image && !images.has(shot.image))
-      images.set(shot.image, await loadImage(fs.readFileSync(resolve(shot.image))))
+  async function load(src) {
+    if (!images.has(src)) images.set(src, await loadImage(fs.readFileSync(resolve(src))))
+    return images.get(src)
   }
+  for (const shot of shots) shot.frame = Math.round(shot.at * fps)
+  const stages = []
+  for (const [i,shot] of shots.entries()) {
+    const length = (shots[i+1]?.frame ?? frames)-shot.frame
+    if (range && (shot.frame+length<=range[0] || shot.frame>=range[1])) {
+      stages.push(null)
+      continue
+    }
+    if (shot.image) await load(shot.image)
+    stages.push(await stage(shot, length, w, h, load))
+  }
+  if (trace) {
+    if (solo || noText || noHit || freeze.length) throw Error('Capture trace on the final render only')
+    Object.assign(trace,{fps, start, frames, shots:{},
+      planSha256:require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex')})
+  }
+  for (const id of freeze)
+    if (!shots.some(s=>s.layers?.some(l=>l.id===id))) throw Error('Unknown freeze layer: '+id)
   const canvas = createCanvas(w, h)
   const c = canvas.getContext('2d')
   function draw(frame) {
@@ -119,14 +137,18 @@ async function project(file, { noHit = false } = {}) {
       progress: (frame - shot.frame) / (end - shot.frame),
       remaining: (end - frame - 1) / fps,
     }
-    c.fillStyle = colors[0]
+    c.fillStyle = solo ? '#797979' : colors[0]
     c.fillRect(0, 0, w, h)
     c.save()
     c.translate(w / 2, h / 2)
     c.save()
-    for (const id of shot.fx) if (id === 'push' || (id === 'hit' && !noHit)) effects[id](c, s)
-    for (const id of shot.bgFx ?? []) layer(id)
-    lyrics.paint(c, cues, 'back', s)
+    if (!solo) {
+      for (const id of shot.fx) if (id === 'push' || (id === 'hit' && !noHit)) effects[id](c, s)
+      for (const id of shot.bgFx ?? []) layer(id)
+      if (!noText) lyrics.paint(c, cues, 'back', s)
+    }
+    const data = trace && stages[i] && (trace.shots[i+1] ??= {})
+    if (stages[i]) stages[i](c,frame-shot.frame,{solo,trace:data,freeze})
     const image = images.get(shot.image)
     if (image) {
       const k = Math.max(w / image.width, h / image.height)
@@ -137,10 +159,10 @@ async function project(file, { noHit = false } = {}) {
       effects[id](c, s)
       c.restore()
     }
-    for (const id of shot.fx) if (!['push', 'hit', 'enter', 'exit'].includes(id)) layer(id)
+    if (!solo) for (const id of shot.fx) if (!['push', 'hit', 'enter', 'exit'].includes(id)) layer(id)
     c.restore()
-    lyrics.paint(c, cues, 'front', s)
-    for (const id of shot.fx) if (['enter', 'exit'].includes(id)) layer(id)
+    if (!solo && !noText) lyrics.paint(c, cues, 'front', s)
+    if (!solo) for (const id of shot.fx) if (['enter', 'exit'].includes(id)) layer(id)
     c.restore()
     return canvas
   }

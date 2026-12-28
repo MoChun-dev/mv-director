@@ -79,7 +79,7 @@ async function snapshot() {
     check(new Set(rows.map((r) => r.rowId)).size === rows.length, 'Duplicate rowId')
     return {
       state: { projectId: digest(file), revision: digest(board), rows, fps: board.fps },
-      board,
+      board, base: path.dirname(file),
       decisions: [],
     }
   }
@@ -101,7 +101,12 @@ async function snapshot() {
   const decisions = active(state)
   return { db, state, board, decisions }
 }
-function describe(snapshot, intent) {
+// Each scope replaces the preceding one. An explicit text-only artBible must
+// never reactivate a picture from a less specific scope or an older field.
+function artInput(item) {
+  return item.artBible ?? (item.styleMaster == null ? undefined : { styleMaster: item.styleMaster })
+}
+function describe(snapshot, intent, intentFile) {
   const { state, board, decisions } = snapshot
   return board.shots.map((s, i) => {
     const r = state.rows[i],
@@ -109,17 +114,58 @@ function describe(snapshot, intent) {
     check(/^[\w-]+$/.test(id), 'invalid row ID')
     const rules = decisions.filter((d) => !d.rowId || d.rowId === id)
     const refs = []
-    const add = (file) => {
+    const fromPlan = snapshot.base ? (artInput(s) ?? artInput(board)) : (s.artBible ?? board.artBible)
+    const art = fromPlan ?? artInput(intent)
+    const cast = s.characterIds.map((cid) => {
+      const c = board.characters.find((k) => k.id === cid)
+      check(c, 'Unknown character ' + cid)
+      const fallback = snapshot.base && !c.refs?.length && c.identityMaster != null
+      if (fallback)
+        check(typeof c.identityMaster === 'string' && /\.(png|jpeg|jpg|webp)$/i.test(c.identityMaster),
+          'Specify an explicit local PNG, JPEG or WebP identityMaster for ' + cid)
+      return {cid, c, images: fallback ? [path.resolve(snapshot.base, c.identityMaster)] : (c.refs ?? []), fallback}
+    })
+    if (s.layerBrief != null) check(typeof s.layerBrief === 'string' && s.layerBrief.trim(), 'Empty layerBrief for ' + id)
+    const labelled = art != null || s.artBrief != null || s.layerBrief != null || cast.some(c => c.fallback)
+    const add = (file, role) => {
+      if (labelled) {
+        const real = fs.realpathSync(file)
+        check(!/(^|[\\/])assets[\\/]previews[\\/]/i.test(real), 'Chooser previews are not production references')
+        const same = refs.find((ref) => fs.realpathSync(ref.file) === real)
+        if (same) {
+          if (!same.roles.includes(role)) same.roles.push(role)
+          return same.sha
+        }
+      }
       const sha = hash(fs.readFileSync(file))
-      refs.push({ file, sha })
+      refs.push(labelled ? { file, sha, roles: [role] } : { file, sha })
       return sha
     }
-    const people = s.characterIds.map((cid) => {
-      const c = board.characters.find((k) => k.id === cid)
-      const file = c.refs[s.characterImageSelections?.[cid] ?? 0]
-      return { name: c.name, description: c.description, ref: file ? add(file) : null }
+    const people = cast.map(({cid,c,images}) => {
+      const file = images[s.characterImageSelections?.[cid] ?? 0]
+      if (labelled && images.length) check(file, 'Invalid identity reference for ' + cid)
+      return { name: c.name, description: c.description, ref: file ? add(file, 'identity:' + cid) : null }
     })
-    const { shotNotes, ...common } = intent
+    const { shotNotes, artBible, ...common } = intent
+    let look
+    if (art != null) {
+      check(typeof art === 'object' && !Array.isArray(art), 'Expected an artBible object')
+      const { styleMaster, line, shading, texture, composition, paletteBySection,
+              allowedChanges = [], exclusions = [] } = art
+      const palette = paletteBySection?.[s.section] ?? paletteBySection?.default
+      check([line, shading, texture, composition, palette].every(a => a == null || typeof a === 'string')
+        && [allowedChanges, exclusions].every(a => Array.isArray(a) && a.every(b => typeof b === 'string')),
+        'Use text for look and section palettes, lists of text for allowedChanges and exclusions')
+      let master = null
+      if (styleMaster != null) {
+        const dir = fromPlan ? snapshot.base : path.dirname(intentFile)
+        check(dir && typeof styleMaster === 'string' && /\.(png|jpeg|jpg|webp)$/i.test(styleMaster),
+          'Specify an explicit local PNG, JPEG or WebP styleMaster relative to its JSON')
+        master = add(path.resolve(dir, styleMaster), 'style')
+      }
+      look = { master, line, shading, texture, composition, palette, allowedChanges, exclusions }
+    }
+    if (s.artBrief != null) check(typeof s.artBrief === 'string' && s.artBrief.trim(), 'Empty artBrief for ' + id)
     const direction = {
       ...common,
       note: shotNotes?.[id],
@@ -130,24 +176,59 @@ function describe(snapshot, intent) {
       frame: [board.width, board.height],
       scene: s.scene,
       note: s.note || s.action,
+      concept: board.concept,
+      motifState: s.state,
+      performance: s.performance,
+      ...(s.layerBrief != null ? { layerBrief: s.layerBrief } : {}),
+      sceneAction: s.sceneAction,
+      musicEvents: board.musicEvents?.filter(e=>{
+        const f=Math.round(e.at*board.fps)+(e.offsetFrames??0)
+        return f>=Math.round(s.at*board.fps) && f<Math.round((board.shots[i+1]?.at??board.duration)*board.fps)
+      }),
       people,
-      layout: s.layout ? add(s.layout) : null,
+      layout: s.layout ? add(s.layout, 'layout') : null,
       direction,
+      ...(labelled ? { look, artBrief: s.artBrief, framing: s.framing, focus: s.focus,
+        refs: refs.map(({ sha, roles }) => ({sha, roles})) } : {}),
     }
-    const key = digest([state.projectId, id, spec])
-    const prompt = [
+    const legacy = [
       spec.style,
       common.theme,
       ...(common.visualRules?.fixed || []),
       spec.scene,
       ...people.map((c) => [c.name, c.description].join(' ')),
       spec.note,
+      spec.concept,
+      spec.motifState,
+      spec.sceneAction,
+      ...(s.performance?.keys??[]).map(([f,pose])=>'F'+f+' '+pose),
+      s.performance?.anchor && '保持对位 '+s.performance.anchor,
+      ...(spec.musicEvents??[]).map(e=>e.sound+' → '+e.event),
       direction.note,
       ...(common.avoid || []).map((t) => '避免 ' + t),
       ...rules.map((d) => d.kind + ' ' + d.text),
     ]
-      .filter(Boolean)
-      .join('\n')
+    // A single frame must not show later revelations, camera instructions or every exposure.
+    const still = [
+      '单张原画，画幅 ' + spec.frame.join('×'),
+      ...refs.map((r, i) => '图' + (i+1) + ' ' + (r.roles ?? []).map(role => {
+        if (role === 'style') return r.roles.length > 1 ? '同时对照画法' : '仅取画法，忽略原图的场景、动作和身份'
+        if (role === 'layout') return r.roles.length > 1 ? '同时对照空间构图' : '仅取空间构图'
+        const cid = role.slice(9)
+        return (board.characters.find(c => c.id === cid)?.name || cid) + ' 的身份、比例、服装和左右'
+      }).join('，')),
+      ...(common.visualRules?.fixed || []),
+      board.globalPrompt || (!look && board.style),
+      ...people.map(c => [c.name,c.description].join(' ')),
+      look?.line, look?.shading, look?.texture, look?.composition, look?.palette,
+      ...(look?.allowedChanges ?? []).map(t => '可变 ' + t),
+      ...[spec.framing, spec.focus, spec.scene, spec.artBrief || spec.note].filter(x => typeof x === 'string'),
+      spec.layerBrief && '构图与遮挡 ' + spec.layerBrief,
+      spec.performance?.anchor && '保持对位 ' + spec.performance.anchor,
+      ...[...(look?.exclusions || []), ...(common.avoid || [])].map(t => '避免 ' + t),
+    ]
+    const prompt = (labelled ? still : legacy).filter(Boolean).join('\n')
+    const key = digest(labelled ? [state.projectId, id, spec, prompt] : [state.projectId, id, spec])
     return {
       id,
       key,
@@ -174,7 +255,7 @@ async function main() {
   check(v.dir, 'Use --dir QUEUE')
   const dir = path.resolve(v.dir),
     manifest = path.join(dir, 'queue.json')
-  fs.mkdirSync(dir, { recursive: true })
+  if (cmd !== 'request') fs.mkdirSync(dir, { recursive: true })
   const snap = await snapshot()
   const { state, db } = snap
   check((v.timeline || Number.isSafeInteger(state.revision)) && state.projectId, 'Invalid project metadata')
@@ -191,7 +272,7 @@ async function main() {
         Array.isArray(intent.motifs),
       'Invalid director brief',
     )
-  const tasks = describe(snap, intent)
+  const tasks = describe(snap, intent, intentFile)
   if (intent.shotNotes)
     check(
       Object.keys(intent.shotNotes).every((id) => tasks.some((t) => t.id === id)),
@@ -211,6 +292,23 @@ async function main() {
     return meta
   }
   const jobs = tasks.filter((t) => selected(t.id))
+  if (['plan', 'request', 'run'].includes(cmd)) {
+    const checked = new Set()
+    const masters = new Set((snap.base ? snap.board.characters : [])
+      .filter(c => !c.refs.length && c.identityMaster != null).map(c => 'identity:' + c.id))
+    for (const t of cmd === 'plan' ? tasks : jobs) {
+      for (const ref of t.refs) {
+        if (!ref.roles?.some(role => role === 'style' || masters.has(role)) || checked.has(ref.sha)) continue
+        const b = fs.readFileSync(ref.file)
+        check(hash(b) === ref.sha, 'Reference changed during review')
+        const header = b.subarray(0, 12).toString('hex')
+        check(/^(89504e470d0a1a0a|ffd8ff|52494646.{8}57454250)/.test(header), 'Invalid production reference image header')
+        const im = await loadImage(b)
+        check(im.width > 0 && im.height > 0, 'Invalid production reference image')
+        checked.add(ref.sha)
+      }
+    }
+  }
   if (cmd === 'plan') {
     for (const [i, t] of tasks.entries()) {
       const sub = folder(t)
@@ -262,6 +360,11 @@ async function main() {
       digest(prior.rows) === digest(tasks.map((t) => ({ id: t.id, key: t.key }))),
     'Stale queue. Review changes and re-plan.',
   )
+  if (cmd === 'request') {
+    check(ids?.length === 1, 'Select a single shot with --ids')
+    const {prompt, refs} = jobs[0]
+    return {prompt, ...(refs.length ? {referenced_image_paths: refs.map(r => r.file)} : {})}
+  }
   const usable = jobs.filter((t) => !t.locked && (!t.existing || (v.replace && ids)))
   if (cmd === 'unlock') {
     check(ids?.length === 1, 'Select one interrupted job')
@@ -395,7 +498,7 @@ async function main() {
     const next = db.commit(state, prior.baseRevision, 'mv-director')
     return { revision: next.revision, updated: edits.map((e) => e.id) }
   }
-  throw Error('Choose plan / status / run / attach / clean / diff / apply / unlock')
+  throw Error('Choose plan / request / status / run / attach / clean / diff / apply / unlock')
 }
 main()
   .then((r) => console.log(JSON.stringify(r, null, 2)))

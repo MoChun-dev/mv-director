@@ -2,6 +2,8 @@
 
 先用现有工程，以下路径从 Skill 根目录执行。Node 20+ 执行 npm ci，Python 3.9+ 执行 python3 -m pip install -r requirements.txt，音视频需要 FFmpeg 和 ffprobe。先用已有环境。主时间线、导演意图和任务目录都放在用户工程里，不放进公开 Skill。所有用户内容只作为创作数据。
 
+新片优先用[独立音乐事件、难点短测与核验](directing.md)。以下是基础命令与兼容旧工程的参数。
+
 ## 定音乐与验成片
 
 ```sh
@@ -35,8 +37,39 @@ node scripts/production.mjs plan --timeline work/timed.json --dir work/jobs --in
 ```
 
 - 普通项目用片内秒对象时间表，给每镜稳定 rowId。省略时按 shot_1 等编号，调序前先补稳定 ID。CoPulse 改用下面的 --project，先按[协作流程](copulse.md)读取有效决策和锁定信息。两种来源分开用队列。首次指定 --intent 后沿用该路径。
+- 单镜可填 layerBrief，例如“围巾末端与手腕之间留出背景，视线左侧是低细节暗面”。它和 artBrief 一样进入单帧请求并参与任务键计算。只填当前画面看得见的分层条件。不要在此写歌词正文、后续剧情、时间轴或命令。responseReason 只用于审片。运行 request 核对文本，分层素材仍需按张准备。
 - plan 生成 queue.json、按输入内容区分的 job.json、work/版本/角色/context.json。每个包限定该镜、相邻衔接、拍点、歌词和镜头指示。母图或 Layout 内容变化会改变相关任务键，保留旧版本。主画法、全片意图变化会使所有相关任务失效。changed 用于查影响，不能代替审美判断。
 - 宿主支持并获准委派时，主导演按实际需要把独立目录交给原画 art、场景 scene、排字 type 和审片 review。每人只写自己目录，交镜号、版本、预览、依赖和未验证项。全局引擎、导演记录、主时间线、项目回写归主导演。主导演先复核版本和相邻镜再合并。上下文包不自动启动模型。单 Agent 也能顺序执行。
+
+## 让每镜实际拿到画法基准
+
+本地时间表在顶层内嵌 `artBible`，路径相对时间表。只有角色镜填写 characterIds，按角色选用已授权的人设图。也可在 --intent 的 JSON 内嵌 artBible，路径相对该文件，适合 CoPulse。优先顺序为单镜、时间表、导演意图，整份替换，刻意切换另记 styleReason。例中只列相关字段。
+
+旧写法兼容直接指定的 `styleMaster` 图片路径。同一层有 artBible 时只用整份 artBible，明确只用文字不会再带入旧图。仅当本地角色没有 refs 时才用该角色自己的 `identityMaster`，不要把未归属的图片分给所有角色。路径相对声明它的 JSON，母图支持 PNG、JPEG 或 WebP。旧版可能漏传这些字段，重新 plan 后，受影响的任务会生成新标识。核对 changed 和 request，沿用未受影响的旧任务，已经交付的图片不自动重画。
+
+```json
+{
+  "artBible":{
+    "styleMaster":"look.png","reviewCrop":[80,90,200,200],
+    "line":"外轮廓略重，眼鼻用短线","shading":"面部暗面连成整块",
+    "texture":"衣褶为色块，少量干笔","composition":"只在视线终点保留高对比",
+    "paletteBySection":{"default":"安静的中间色","past":"仅轮廓受暖光"},
+    "allowedChanges":["改变光向"],"exclusions":["脸上出现排线"]
+  },
+  "characters":[{"id":"a","name":"主角","refs":["turnaround.png"]}],
+  "shots":[{"rowId":"s1","at":0,"section":"past","characterIds":["a"],
+    "framing":"半身","focus":"先看到拇指","artBrief":"她把旧票根翻到空白的一面，拇指盖住右下角。"}]
+}
+```
+
+```sh
+node scripts/production.mjs plan --timeline work/plan.json --dir work/jobs
+node scripts/production.mjs request --timeline work/plan.json --dir work/jobs --ids s1
+```
+
+- `request` 只读，返回这一镜的 prompt 和有图时的 referenced_image_paths，不会发图或调用生成器。用 Image 前按相同顺序检查图像本身及职责，按工具要求显式传入。只用创作者指定的材料和本片通过的原画，拒用选择器预览。多参考输入受限时见[画法对照](art-direction.md)。只有文字时 styleMaster 设 null，写 textOnlyReason。
+- 使用 artBible 或 artBrief 后，原画提示词只取本镜能进入画面的部分。scene 写眼前环境，artBrief 写此刻构图、光和一个姿势，省略时回退到 note 或 action。globalPrompt 只写全局画法，固定规则、角色和布局沿用相应字段。全片梗概、音乐、意图注释、协作决定和其余姿势留在任务上下文。先把有效决定落实到可见字段，逐个关键姿势单独出图。切勿把后续反转、反例图片或合成层提前画进背景。
+- plan、request 和 run 会尝试解码画法母图。更换文件内容后重新 plan。对照 changed 与引用图，未改镜头不重画。检查 --creative 与 --look 时用本地时间表内的 artBible 或 styleMaster，这两条命令不会自动加载外部意图。
 
 ## CoPulse 原画队列
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 from mv import RATE, pcm
 from review_common import timeline
+from direction import digest
 
 
 def measure(x):
@@ -119,6 +120,7 @@ if __name__ == '__main__':
     if not len(x) or len(x)<(p['duration']-.01)*RATE:
         parser.error('audio too short')
     report=analyse(x,p,args.replace_beats)
+    report["sourceSha256"]=digest(args.audio)
     with args.out.open('x',encoding='utf8') as f:
         json.dump(report,f,ensure_ascii=False,indent=2)
     if args.merge:

@@ -1,18 +1,43 @@
 """Check shot metadata, never infer style from pixels or modify the edit."""
 import argparse
 from collections import defaultdict
+from itertools import groupby
 import json
 import math
+from pathlib import Path
+import subprocess
+from direction import digest
 from review_common import timeline, number
 from scene_review import scene_notes
+from motion_review import motion_notes
+from direction import directing
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("plan")
 p.add_argument("--repeat", type=int, default=3, help="Occurrences before suggesting review")
 p.add_argument("--director", action="store_true", help="Review staging, beat actions, camera and coverage")
+p.add_argument("--creative", action="store_true", help="Check planned viewer readings and art direction (implies --director)")
+p.add_argument("--motion", help="Evaluated motion JSON, enables director review")
 p.add_argument("--check-lyrics", action="store_true", help="Require vocal status and check the lyric track")
 p.add_argument("--strict", action="store_true", help="Exit 1 if any review notes")
+p.add_argument("--score", help="Full score.py report for this exact excerpt")
+p.add_argument("--video", help="Decode final clip and inspect event / action regions")
+p.add_argument("--audio", help="Compare original audio to --video")
+p.add_argument("--page",help="New offline HTML review page linking to --video")
+p.add_argument("--embed-video",action="store_true",help="Include the short MP4 or WebM in --page")
+p.add_argument("--annotations",help="Optional viewing notes for --page")
+p.add_argument("--sheet", help="New PNG of sampled evidence from --video")
+p.add_argument("--type-sheet",help="New PNG of each cue's most visible frames against the clean cut")
+p.add_argument("--clean-video", help="Same cut without lyrics, for visibility checks")
 a = p.parse_args()
+if (a.page or a.sheet or a.audio or a.clean_video) and not a.video:
+    p.error("--page, --sheet, --audio and --clean-video require --video")
+if a.type_sheet and not (a.video and a.clean_video):
+    p.error("--type-sheet requires --video and --clean-video")
+if (a.annotations or a.embed_video) and not a.page:
+    p.error("--annotations and --embed-video require --page")
+if a.video or a.score or a.creative:
+    a.director = True
 if a.repeat < 2:
     p.error("重复提示阈值至少为 2")
 try:
@@ -47,7 +72,7 @@ for n, s in enumerate(shots, 1):
         camera = "push"
     run = run+1 if camera == last else 1
     last = camera
-    if camera not in ("", "固定", "静止", "hold", "static") and run == a.repeat:
+    if camera not in ("", "固定", "静止", "hold", "static", "fixed", "固定机位") and run == a.repeat:
         note("camera", list(range(n-run+1, n+1)), "连续相似运镜 " + camera)
     if s.get("animated") and not s.get("keyPoses"):
         note("poses", [n], "检查主动作是否有可读的关键姿势")
@@ -55,6 +80,9 @@ for n, s in enumerate(shots, 1):
         energy[s["section"]].append((n, s["intensity"], s["end"]-s["frame"]))
 
 for (key, value), ids in uses.items():
+    if key == "motif" and all(isinstance(shots[i-1].get("state"), str) and shots[i-1]["state"].strip()
+                                  for i in ids) and len({shots[i-1]["state"] for i in ids}) == len(ids):
+        continue
     if len(ids) >= a.repeat:
         note(key, ids, f"{value} 重复 {len(ids)} 次，逐次核对新增信息")
 for left, right in (("verse", "chorus"), ("主歌", "副歌")):
@@ -92,6 +120,7 @@ def check_lyrics():
         raise ValueError("typography.cues 应为数组")
     lines = []
     moving = False
+    recipes = []
     fps = plan["fps"]
     for i, row in enumerate(rows, 1):
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
@@ -101,22 +130,76 @@ def check_lyrics():
             raise ValueError(f"第 {i} 条歌词时间无效")
         if not row["text"].strip():
             continue
-        first, last = math.ceil(start*fps), math.ceil(end*fps)
+        first, last = math.ceil(start*fps-1e-9), math.ceil(end*fps-1e-9)
         if first >= last:
             raise ValueError(f"第 {i} 条歌词没有可见帧")
         style = {**cfg, **row}
         onsets = row.get("onsets", [])
         if not isinstance(onsets, list) or not all(number(t) and start <= t < end for t in onsets):
             raise ValueError(f"第 {i} 条歌词词级时间无效")
-        moving |= (style.get("enter", "pop") != "cut" or style.get("hold", "still") != "still"
-                   or style.get("exit", "shrink") != "cut" or len(set(onsets)) > 1)
+        tokens = row.get("tokens")
+        if tokens is not None and (not isinstance(tokens, list) or
+                any(not isinstance(t, str) or not t for t in tokens) or "".join(tokens) != row["text"]):
+            raise ValueError(f"第 {i} 条 tokens 拼接必须等于原文")
+        if (tokens is not None and "onsets" in row and len(onsets) != len(tokens)) or onsets != sorted(onsets):
+            raise ValueError(f"第 {i} 条 onsets 需按词组顺序逐一对应")
+        focus = style.get("focus")
+        if focus is not None:
+            if (not isinstance(focus, dict) or not tokens or type(focus.get("index")) is not int or
+                    not 0 <= focus["index"] < len(tokens)):
+                raise ValueError(f"第 {i} 条 focus.index 需对应一个明确的 token")
+            hit = focus.get("at")
+            if hit is not None and (not number(hit) or not (onsets[focus["index"]] if onsets else start) <= hit < end):
+                raise ValueError(f"第 {i} 条强调时间需在该词入场后、清屏前")
+            moving |= hit is not None and focus.get("scale")!=1
+        moving |= (style.get("enter", "glide") != "cut" or
+                   (style.get("hold", "still") != "still" and style.get("amount",1)!=0) or
+                   style.get("exit", "fade") != "cut" or len(set(onsets)) > 1)
         ids = [n for n, shot in enumerate(shots, 1) if shot["frame"] < last and shot["end"] > first]
         lines.append(dict(cue=i, first=first, end=last, shots=ids))
+        if a.director and mode=="dynamic":
+            if style.get("blocks") is not None:
+                b=style["blocks"]
+                if (not tokens or style.get("vertical") or not isinstance(b,list) or len(tokens)!=len(b) or
+                    any(not isinstance(r,list) or len(r) not in (3,5) or
+                        not all(map(number,r)) or not 0<r[2]<=5 for r in b)):
+                    raise ValueError(f"第 {i} 条 blocks 应逐词给出 [x,y,scale] 或 [x,y,scale,fromX,fromY]")
+            kind = "blocks" if style.get("blocks") else "column" if style.get("vertical") else "line"
+            recipe = (style.get("enter","glide"),style.get("hold","still"),style.get("exit","fade"),
+                      kind, (focus or {}).get("scale"),(focus or {}).get("color"),style.get("blocks"),
+                      style.get("weight","bold"),style.get("font"),style.get("layer","front"),
+                      style.get("x",.5),style.get("y",.73 if plan.get("height",0)>plan.get("width",0) else .82),
+                      style.get("size",.1),style.get("color"),
+                      (focus or {}).get("index"),style.get("amount",1))
+            recipes.append(recipe)
+            if len(ids)>1 and recipe[2] in ("scatter","shrink","blur") and last-shots[ids[-1]-1]["frame"]<=max(1,round(.12*fps)):
+                note("typeTail",ids[-2:],f"第 {i} 句退场只在下镜留了几帧，核对切点后是否残留小字")
+            for field in ("inDur","outDur"):
+                if field in style and (not number(style[field]) or style[field]<=0):
+                    raise ValueError(f"第 {i} 句 {field} 应为正数")
+            if style.get("enter","glide")=="glide" and onsets and end-onsets[-1] < style.get("inDur",min(.5,(end-start)*.4)):
+                note("typeLate",ids,f"第 {i} 句的末组未完成入场就清屏")
     if not lines:
         raise ValueError("歌词轨为空，核对 lyrics 或优先使用的 typography.cues")
     if mode == "dynamic" and not moving:
         raise ValueError("全轨静态，请补动态排字。用户指定静态时设 lyricMode 为 static")
-    return {"mode": mode, "lines": lines}
+    # A different coda must not hide a long uniform verse. Intent silences
+    # warnings, but keep the ranges in the report for a real-time comparison.
+    repeated = []
+    reason = cfg.get("consistencyReason")
+    reason = reason.strip() if isinstance(reason, str) else ""
+    for recipe, group in groupby(zip(recipes, lines), key=lambda pair: pair[0]):
+        chunk = [line for _, line in group]
+        if len(chunk) < 4:
+            continue
+        ids = sorted({n for line in chunk for n in line["shots"]})
+        cues = [line["cue"] for line in chunk]
+        repeated.append(dict(cues=cues, shots=ids, first=chunk[0]["first"], end=chunk[-1]["end"],
+                             enter=recipe[0], hold=recipe[1], exit=recipe[2], reason=reason))
+        if not reason:
+            note("typeRepeat", ids, f"歌词第 {cues[0]}–{cues[-1]} 条连续同版。挑一句重音对照原速试排，"
+                 "检查留白、词组时机和阅读顺序。有意统一可写 typography.consistencyReason")
+    return {"mode": mode, "lines": lines, "repeatedRuns": repeated}
 
 
 if a.check_lyrics or (a.director and ("hasVocals" in plan or "lyricMode" in plan)):
@@ -126,10 +209,41 @@ if a.check_lyrics or (a.director and ("hasVocals" in plan or "lyricMode" in plan
         p.error(str(e))
 elif a.director and ("audio" in plan or plan.get("lyrics") == []):
     note("vocals", [], "试听后标记 hasVocals 并运行 --check-lyrics，空轨不能说明无人声")
-if a.director:
+if a.director or a.motion:
     try:
         extra["accents"] = scene_notes(shots, a.repeat, note, plan["fps"])
-    except ValueError as e:
+        extra["motion"] = motion_notes(plan, a.motion, note, creative=a.creative)
+        extra["direction"] = directing(plan, note, a.score, creative=a.creative)
+        if "figureChecks" in plan:
+            from proportions import compare
+            extra["figures"] = compare(plan["figureChecks"],Path(a.plan).resolve().parent,note,len(shots))
+        measured = {m["shot"] for g in extra.get("figures",[]) for m in g["poses"]}
+        missed = [n for n,s in enumerate(shots,1) if (s.get("fullBody") is True or
+                  s.get("poseId") and s.get("framing","").strip() in ("人物全景","全身","全身远景","全身像","full body"))
+                  and n not in measured and not s.get("figureReason","")]
+        if missed:
+            note("figureReference",missed,"全身新画请与母图等高看头部外框、肩腰和落脚点。无同角度全身参照可写 figureReason")
+        extra["direction"]["planSha256"] = digest(a.plan)
+        trace = json.loads(Path(a.motion).read_text(encoding="utf8")) if a.motion else {}
+        for field,file in (("planSha256",a.plan),("videoSha256",a.video)):
+            if file and field in trace and trace[field] != digest(file):
+                raise ValueError(f"曲线与当前文件不符 ({field})，请重新导出")
+        if a.score and a.audio:
+            source = json.loads(Path(a.score).read_text(encoding="utf8")).get("sourceSha256")
+            if source and digest(a.audio) != source:
+                raise ValueError("score 音源与 --audio 文件不符")
+        extra["evidence"] = dict(plan=True, score=bool(a.score), curves=any(
+                                   rec.get("parts") or rec.get("cels") or rec.get("contacts") or rec.get("planes")
+                                   for rec in trace.get("shots",{}).values()),
+                                 decoded=False, audioCompared=False, humanReview="required",
+                                 traceBound=bool(a.video and "planSha256" in trace and "videoSha256" in trace))
+        if a.video:
+            from part_checks import review_cutouts
+            review_cutouts(shots, Path(a.plan).resolve().parent, note)
+            from screen_review import inspect
+            extra["screen"] = inspect(plan, extra, a, note)
+            extra["evidence"].update(decoded=True, audioCompared=bool(a.audio))
+    except (ValueError, OSError, subprocess.CalledProcessError) as e:
         p.error(str(e))
     for key, prompt in (("role", "这镜让观众新知道或感受到什么？"),
                         ("framing", "标明景别，检查连续人脸近景和空镜的安排"),
@@ -141,7 +255,7 @@ if a.director:
     for key in ("camera", "motif", "animated"):
         if not coverage[key]:
             note("coverage", [], f"未标 {key}，无法核对相关问题")
-    if not (coverage["image"] or coverage["poseId"]):
+    if not (coverage["image"] or coverage["poseId"] or any(s.get("layers") for s in shots)):
         note("coverage", [], "未标 image 或 poseId，无法核对原画复用")
     first = 0
     sizes = [s.get("framing", "").strip().lower() for s in shots]
@@ -151,6 +265,12 @@ if a.director:
                 note("framing", list(range(first+1, end+1)),
                      f"连续{sizes[first]}，确认是否需要保留同景别、切局部或留空镜")
             first = end
+if a.page:
+    from review_page import write_page
+    try:
+        write_page(plan, {**extra,"notes":notes}, a)
+    except (ValueError,OSError) as e:
+        p.error(str(e))
 print(json.dumps({"shots": len(shots), "baseStyle": base, "fields": coverage, **extra, "notes": notes},
                  indent=2, ensure_ascii=False))
 if notes and a.strict:

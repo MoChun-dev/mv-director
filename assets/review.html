@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>审片</title>
+<style>
+:root{color-scheme:dark;--t:#f8f6ef;--sub:#aaa9a3;--line:#373734;--gold:#ecc080;--panel:#1e1f1e}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.55 system-ui,"PingFang SC",sans-serif;background:#121312;color:var(--t)}
+main{width:min(1480px,94vw);margin:3.6vh auto}
+header,.row,nav,.readout{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:22px}
+h1{font-size:clamp(19px,2.1vw,30px);font-weight:600;line-height:1.3;margin:0;overflow-wrap:anywhere}
+small,.time,.readout,.frame,header span{font:13px/1.6 ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+header span,.readout,footer{color:var(--sub)}
+.grid{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(314px,1fr);gap:26px}
+video{display:block;width:100%;border-radius:5px;max-height:68vh;background:#050605}
+button{cursor:pointer;font:inherit;border:1px solid var(--line);border-radius:5px;background:transparent;color:var(--t);padding:6px 13px}
+button:hover,button:focus-visible{background:var(--panel);border-color:var(--gold)}
+.shots{display:flex;gap:2px;height:13px;margin:14px 0}
+.shots button{min-width:0;border:none;padding:0;background:#484a45;border-radius:2px}
+.shots button[data-active],.shots button:hover{background:var(--gold)}
+.row{justify-content:space-between;gap:10px}
+.readout{gap:14px}
+.time{color:var(--gold)}
+nav{gap:6px;padding-bottom:13px}
+nav button{border:0;padding:6px 10px;color:var(--sub);font-size:14px}
+nav button[aria-pressed=true]{background:#37332c;color:var(--gold)}
+#list{overflow:auto;max-height:69vh;scrollbar-width:thin;scrollbar-color:#555651 transparent}
+#list button{display:flex;width:100%;gap:12px;text-align:left;border-radius:0;border:0;border-top:1px solid var(--line);padding:16px 12px}
+#list button[data-active]{background:var(--panel);box-shadow:inset 2px 0 var(--gold)}
+#list button .time{flex-shrink:0;padding-top:2px;font-size:12px}
+#list strong{display:block;font-weight:550;overflow-wrap:anywhere}
+#list p{font-size:14px;color:#c4c4be;line-height:1.7;margin:5px 0 0;overflow-wrap:anywhere}
+footer{font-size:13px;margin:18px 0}
+#error{color:#ffb098}
+#player{min-width:0;background:#121312}
+#player:fullscreen{display:flex;justify-content:center;flex-direction:column;padding:1vh 1vw}
+#player:fullscreen video{max-height:calc(100vh - 160px);object-fit:contain}
+#v{cursor:pointer}
+#seek{display:block;accent-color:var(--gold);width:100%;cursor:pointer;margin:0 0 12px}
+.controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.controls button{font-size:14px;padding:6px 11px}
+#play{background:var(--gold);color:#201d1a;font-weight:600}
+.controls [aria-pressed=true]{background:#403729;color:var(--gold)}
+.shots{margin-bottom:4px}
+@media(max-width:880px) and (min-height:550px){#player{position:sticky;top:0;z-index:1;padding-block:5px;border-bottom:1px solid var(--line)}main .grid{display:block}nav{padding-top:12px}#list button{scroll-margin-top:46vh}}
+@media(max-width:460px){.row .controls{width:100%;justify-content:space-between;gap:3px}.row .controls button{padding-inline:6px}#player footer{display:none}}
+@media(max-width:880px){main{margin:16px auto}.grid{grid-template-columns:1fr;gap:8px}video{max-height:52vh}header{margin-bottom:14px}#list{max-height:none}footer{margin:10px 0}.readout{gap:9px}.row button{font-size:14px;padding:5px 9px}}
+</style>
+<main>
+<header><h1 id="title">审片</h1><span id="format"></span></header>
+<div class="grid"><section id="player">
+<video id="v" playsinline preload="auto" tabindex="0" role="button" aria-label="播放或暂停"></video>
+<div id="error" role="status"></div>
+<div class="shots" id="shots" aria-label="按镜头定位"></div>
+<input type="range" aria-label="定位帧" min="0" step="1" value="0" id="seek">
+<div class="row">
+<div class="readout"><b class="time" id="clock"></b><span class="frame" id="frame"></span><span id="source"></span></div>
+<div class="controls"><button id="play">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button><button id="loop" aria-pressed="false">循环</button><button id="sound" aria-pressed="false">静音</button><button id="full">全屏</button></div>
+</div>
+<footer>点击条目定位画面。用左右方向键逐帧，空格播放或暂停。音乐落点显示设计目标。</footer>
+</section>
+<aside><nav id="tabs" aria-label="审片视图"></nav><div id="list"></div></aside>
+</div>
+</main>
+<script>
+'use strict'
+const D=/*MV_DATA*/null
+if (D) {
+const $=id=>document.getElementById(id), v=$('v')
+const el=(tag,parent,text)=>{const n=document.createElement(tag);n.textContent=text;parent.append(n);return n}
+const stamp=t=>{const n=Math.round(t*100);return String(Math.floor(n/6000)).padStart(2,'0')+':'+String(Math.floor(n/100)%60).padStart(2,'0')+'.'+String(n%100).padStart(2,'0')}
+const shots=D.groups['分镜']
+let current=0, rows=[], last=-1
+$('seek').max=String(D.frames-1)
+$('title').textContent=document.title=D.title
+$('format').textContent=D.width+' × '+D.height+'   /   '+D.fps+' fps   /   '+shots.length+' 镜'
+v.style.aspectRatio=D.width+'/'+D.height
+v.addEventListener('error',()=>{$('error').textContent='视频未载入，请保留审片页与视频的相对位置，并在支持该格式的浏览器中打开。'})
+function mark(group,items,f){
+  const i=items.findLastIndex(x=>x[0]<=f)
+  if(group.dataset.index==String(i)) return
+  group.dataset.index=String(i)
+  for (const [j,node] of [...group.children].entries())node.toggleAttribute('data-active',i===j)
+  const n=group.children[i]
+  if(n&&group===$('list')&&group.scrollHeight>group.clientHeight) {
+    const a=n.getBoundingClientRect(),b=group.getBoundingClientRect()
+    if(a.top<b.top||a.bottom>b.bottom)group.scrollTop+=a.top-b.top-8
+  }
+}
+function update(f){
+ current=Math.min(D.frames-1,Math.max(0,f))
+ if(current===last)return
+ last=current
+ $('seek').value=String(current)
+ $('seek').setAttribute('aria-valuetext',stamp(current/D.fps)+'，第 '+current+' 帧')
+ $('frame').textContent='F'+String(current).padStart(4,'0')
+ $('clock').textContent=stamp(current/D.fps)
+ $('source').textContent='原曲 '+stamp(D.start+current/D.fps)
+ mark($('shots'),shots,current);mark($('list'),rows,current)
+}
+function jump(f){
+ v.pause()
+ const goal=Math.min(D.frames-1,Math.max(0,f))
+ if(v.readyState>=2&&v.seekable.length&&v.seekable.end(v.seekable.length-1)===0&&goal>0){
+   $('error').textContent='当前播放环境不支持跳转，请在本地打开或使用内嵌视频版。'
+   return
+ }
+ v.currentTime=Math.min((goal+.1)/D.fps,Number.isFinite(v.duration)?v.duration:Infinity)
+ update(goal)
+}
+shots.forEach(([f,label],i)=>{
+ const b=el('button',$('shots'),'')
+ b.title=b.ariaLabel=stamp(f/D.fps)+' '+label
+ b.style.flex=String((shots[i+1]?.[0]??D.frames)-f)+' 1 0'
+ b.onclick=()=>jump(f)
+})
+function view(name){
+ rows=D.groups[name];last=-1
+ const list=$('list');list.replaceChildren();delete list.dataset.index
+ for(const t of $('tabs').children)t.setAttribute('aria-pressed',String(t.textContent===name))
+ for(const [f,label,note] of rows){
+   const b=el('button',list,'');b.onclick=()=>jump(f)
+   el('span',b,stamp(f/D.fps)).className='time'
+   const box=el('span',b,'');el('strong',box,label);if(note)el('p',box,note)
+ }
+ update(current)
+}
+for(const k of Object.keys(D.groups))el('button',$('tabs'),k).onclick=()=>view(k)
+view(Object.keys(D.groups)[0])
+v.src=D.src
+const sync=()=>{if(!v.seeking)update(Math.floor(v.currentTime*D.fps+.0001))}
+v.onseeked=v.ontimeupdate=v.onloadedmetadata=sync
+function tick(){if(!v.paused){sync();requestAnimationFrame(tick)}}
+const toggle=()=>{if(v.paused)v.play().catch(()=>{$('error').textContent='播放未启动，请检查浏览器权限。'});else v.pause()}
+$('play').onclick=v.onclick=toggle
+v.onplay=()=>{$('play').textContent='暂停';tick()}
+v.onpause=()=>{$('play').textContent='播放'}
+$('seek').oninput=()=>jump(Number($('seek').value))
+$('sound').onclick=()=>{v.muted=!v.muted}
+v.onvolumechange=()=>{$('sound').textContent=v.muted?'有声':'静音';$('sound').setAttribute('aria-pressed',String(v.muted))}
+$('full').hidden=!document.fullscreenEnabled
+$('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('player').requestFullscreen()}catch{$('error').textContent='当前播放环境不支持全屏。'}}
+document.addEventListener('fullscreenchange',()=>{$('full').textContent=document.fullscreenElement?'返回':'全屏'})
+$('prev').onclick=()=>jump(current-1)
+$('next').onclick=()=>jump(current+1)
+$('loop').onclick=()=>{v.loop=!v.loop;$('loop').textContent=v.loop?'取消循环':'循环';$('loop').setAttribute('aria-pressed',String(v.loop))}
+document.addEventListener('keydown',e=>{
+ if(e.target===$('seek')||e.ctrlKey||e.altKey||e.metaKey)return
+ if(e.target===v&&e.key==='Enter'){e.preventDefault();toggle();return}
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();jump(current+(e.key==='ArrowRight'?1:-1))}
+ if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}
+})
+}
+</script>
+</html>

@@ -13,7 +13,7 @@
      "role": "揭示观察者", "framing": "特写", "handoff": "眼睛圆心接隧道", "camera": "固定", "poseId": "eye",
      "sceneMode":"2d", "sceneAction":"斜雨按远近分速掠过",
      "accents":[{"frame":25,"via":"action","event":"上下眼睑闭合"}],
-     "action": "遮挡打开后眼睛眨动", "animated": true, "keyPoses": ["睁开", "闭合", "重开"], "intensity": 0.56},
+     "action": "遮挡打开后眼睛眨动", "animated": true, "motionParts": ["上眼睑", "下眼睑"], "keyPoses": ["睁开", "闭合", "重开"], "intensity": 0.56},
     {"at": 4, "text": "ECHO", "center": true, "fx": ["hit", "tunnel", "title", "negative"],
      "role": "击中重拍", "framing": "主观远景", "handoff": "隧道收束到轨道", "camera": "冲击", "animated": false,
      "sceneMode":"2d", "sceneAction":"方框沿透视线向外冲，文字落到中心",

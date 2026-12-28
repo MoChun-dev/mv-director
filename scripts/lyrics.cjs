@@ -4,9 +4,9 @@ const { GlobalFonts } = require('@napi-rs/canvas')
 const path = require('node:path')
 const fs = require('node:fs')
 const modes = {
-  enter: ['cut', 'pop', 'drop', 'spin', 'type'],
-  hold: ['still', 'wave', 'breathe'],
-  exit: ['cut', 'shrink', 'scatter'],
+  enter: ['cut', 'pop', 'drop', 'spin', 'type', 'glide', 'blur'],
+  hold: ['still', 'wave', 'breathe', 'drift'],
+  exit: ['cut', 'shrink', 'scatter', 'fade', 'blur'],
 }
 function compile(p, dir) {
   const mode = p.lyricMode
@@ -34,14 +34,14 @@ function compile(p, dir) {
   const portrait = p.height > p.width
   const compiled = cues.flatMap((row, id) => {
     const a = {
-      enter: 'pop',
+      enter: 'glide',
       hold: 'still',
-      exit: 'shrink',
+      exit: 'fade',
       layer: 'front',
       x: 0.5,
       y: portrait ? 0.73 : 0.82,
       size: 0.1,
-      color: p.colors[1],
+      color: p.colors?.[1] ?? '#ffffff',
       ...cfg,
       ...row,
     }
@@ -65,7 +65,9 @@ function compile(p, dir) {
       !/^#[0-9a-f]{6}$/i.test(a.color)
     )
       throw Error('Invalid text layout ' + id)
-    if (!font && /[\u3000-\u9fff]/u.test(row.text)) throw Error('Specify a local CJK font or fontFile')
+    const family = row.font ?? font
+    if (row.font !== undefined && !families.includes(row.font)) throw Error('Font unavailable: ' + row.font)
+    if (!family && /[\u3000-\u9fff]/u.test(row.text)) throw Error('Specify a local CJK font or fontFile')
     const glyphs =
       row.tokens ??
       [...new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(row.text)].map((x) => x.segment)
@@ -84,16 +86,35 @@ function compile(p, dir) {
         ))
     )
       throw Error('One ordered local onset per token')
+    const focus = a.focus
+    if (focus !== undefined) {
+      if (!focus || !row.tokens || !Number.isInteger(focus.index) || focus.index<0 || focus.index>=glyphs.length ||
+          (focus.color!==undefined && !/^#[0-9a-f]{6}$/i.test(focus.color)) ||
+          (focus.scale!==undefined && !(Number.isFinite(focus.scale) && focus.scale>0 && focus.scale<=3)) ||
+          (focus.at!==undefined && !(Number.isFinite(focus.at) &&
+            focus.at >= (row.onsets?.[focus.index]??row.at) && focus.at<row.end)))
+        throw Error('Use focus.index with explicit tokens; verify color, scale and at')
+    }
+    if (a.amount !== undefined && !(Number.isFinite(a.amount) && a.amount >= 0 && a.amount <= 1))
+      throw Error('Unexpected hold amount')
+    if (a.blocks !== undefined && (a.vertical || !row.tokens || !Array.isArray(a.blocks) ||
+        a.blocks.length !== glyphs.length || a.blocks.some(b => !Array.isArray(b) ||
+        ![3,5].includes(b.length) || !b.every(Number.isFinite) || b[2]<=0 || b[2]>5)))
+      throw Error('blocks: one [x,y,scale] or [x,y,scale,fromX,fromY] per horizontal token')
+    if (a.vertical && glyphs.some(g=>[...new Intl.Segmenter('zh',{granularity:'grapheme'}).segment(g)].length>1))
+      throw Error('Use one grapheme per vertical token')
+    if (a.tracking!==undefined && !(Number.isFinite(a.tracking) && a.tracking>=0 && a.tracking<=2))
+      throw Error('Invalid tracking')
     const dur = row.end - row.at
     const inDur = a.inDur ?? Math.min(0.5, dur * 0.4)
     const outDur = a.outDur ?? Math.min(0.25, dur * 0.25)
     if (![inDur, outDur].every((v) => Number.isFinite(v) && v > 0) || inDur + outDur > dur + 1e-7)
       throw Error('Text easing exceeds cue')
-    return [{ ...a, font: font || 'sans-serif', glyphs, id, dur, inDur, outDur }]
+    return [{ ...a, static:mode==='static', font: family || 'sans-serif', glyphs, id, dur, inDur, outDur }]
   })
   if (required && mode !== 'static' && !compiled.some((a) =>
-    a.enter !== 'cut' || a.hold !== 'still' || a.exit !== 'cut' ||
-    a.onsets?.some((time) => time > a.onsets[0])
+    a.enter !== 'cut' || (a.hold !== 'still' && a.amount !== 0) || a.exit !== 'cut' ||
+    a.onsets?.some((time) => time > a.onsets[0]) || (a.focus?.at !== undefined && a.focus?.scale !== 1)
   )) throw Error('No lyric motion: add dynamics or specify lyricMode "static"')
   return compiled
 }
@@ -106,22 +127,42 @@ function paint(c, cues, layer, s, record) {
       env = { lt, W: w, H: h, fx: { motion: 1 } }
     const it = {
       size: Math.min(w, h) * a.size,
-      seed: a.id + 1,
+      x: 0, seed: a.id + 1,
       charFns: [],
       _m: { lay: { N: a.glyphs.length } },
     }
-    J.ENTER[a.enter].apply(env, it, J.clamp(lt / a.inDur), a)
-    J.HOLD[a.hold].apply(env, it, 1, a)
-    J.EXIT[a.exit].apply(env, it, J.clamp((t - a.end + a.outDur) / a.outDur), a)
+    if (a.enter !== 'glide') J.ENTER[a.enter].apply(env, it, J.clamp(lt / a.inDur), a)
+    env.fx.motion = a.amount ?? 1
+    J.HOLD[a.hold].apply(env, it, env.fx.motion, a)
+    if (a.exit === 'fade') it.alpha = (it.alpha ?? 1) * (1 - J.smooth(a.end - a.outDur, a.end, t))
+    else J.EXIT[a.exit].apply(env, it, J.clamp((t - a.end + a.outDur) / a.outDur), a)
+    if (it.blur > .01) c.filter = 'blur(' + (it.blur * Math.min(w,h)/1080) + 'px)'
     const fn = J.combineChar(it.charFns)
-    c.font = 'bold ' + it.size + 'px "' + a.font + '"'
+    c.font = (a.weight ?? 'bold') + ' ' + it.size + 'px "' + a.font + '"'
     c.textAlign = 'center'
     c.textBaseline = 'middle'
-    const widths = a.glyphs.map((g) => c.measureText(g).width)
-    const gap = it.size * (0.045 + (it.track || 0))
+    const accent = a.focus
+    const sizeAt = i => accent?.index===i ? (accent.scale??1.2) : 1
+    // Reserve maximum advance up front. Revealing a word won't shift its neighbours.
+    const widths = a.glyphs.map((g,i) => (a.vertical?it.size:c.measureText(g).width)*sizeAt(i))
+    const gap = it.size * ((a.tracking??.045) + (it.track || 0))
     const total = widths.reduce((x, y) => x + y, 0) + gap * (widths.length - 1)
-    const fit = Math.min(1, (w * 0.87) / Math.max(1, total))
-    c.translate((a.x - 0.5) * w, (a.y - 0.5) * h)
+    const space = a.vertical ? h*Math.min(a.y,1-a.y) : w*Math.min(a.x,1-a.x)
+    let fit = Math.min(1, Math.min((a.vertical?h:w)*.87, Math.max(1,2*space*.96)) / Math.max(1,total))
+    const originX = (a.x - .5) * w + it.x, originY = (a.y - .5) * h
+    if (a.blocks) {
+      // Reserve the bounds of *all* final words before the first one appears.
+      fit = 1
+      a.blocks.forEach(([x,y,z],i) => {
+        const rx=widths[i]*z/2, ry=it.size*sizeAt(i)*z*.57
+        for (const sign of [-1,1]) {
+          fit = Math.min(fit, (w*.49-sign*originX)/Math.max(1,rx+sign*x*it.size),
+                              (h*.49-sign*originY)/Math.max(1,ry+sign*y*it.size))
+        }
+      })
+      if (fit <= 0) throw Error('Block anchor outside safe area: ' + a.id)
+    }
+    c.translate(originX, originY)
     c.scale(fit, fit)
     let x = -total / 2
     a.glyphs.forEach((g, i) => {
@@ -129,12 +170,23 @@ function paint(c, cues, layer, s, record) {
       const center = x + widths[i] / 2
       x += widths[i] + gap
       if (tr.hide || (a.onsets && t < a.onsets[i])) return
+      const chosen = i === accent?.index
+      const step = chosen && accent.at!==undefined && !a.static
+        ? J.smooth(accent.at, Math.min(a.end,accent.at+.18),t) : 1
+      const b = a.blocks?.[i]
+      const reveal = a.enter==='glide' ? J.clamp((t-(a.onsets?.[i]??a.at))/a.inDur) : 1
+      const ease = 1-J.E.outCubic(reveal)
+      const factor = J.lerp(1,sizeAt(i),step)*(b?.[2]??1)
+      const dx = (b ? b[0]*it.size : a.vertical?0:center)+(tr.dx||0)+ease*(b?.[3]??0)*it.size
+      const dy = (b ? b[1]*it.size : a.vertical?center:0)+(tr.dy||0)+ease*(b?.[4]??.36)*it.size
+      const sx = factor*(tr.s??1)*(tr.sx??1), sy = factor*(tr.s??1)*(tr.sy??1)
       c.save()
-      c.translate(center + (tr.dx || 0), tr.dy || 0)
+      c.translate(dx,dy)
       c.rotate((tr.rot || 0) * J.DEG)
-      c.scale((tr.s ?? 1) * (tr.sx ?? 1), (tr.s ?? 1) * (tr.sy ?? 1))
-      c.globalAlpha = J.clamp((it.alpha ?? 1) * (tr.a ?? 1))
-      c.fillStyle = a.color
+      c.scale(sx,sy)
+      c.globalAlpha = J.clamp((it.alpha ?? 1) * (tr.a ?? 1) * J.smooth(0,.8,reveal))
+      const ink = chosen && accent.color ? accent.color : a.color
+      c.fillStyle = ink
       if (a.outline) {
         c.lineJoin = 'round'
         c.strokeStyle = a.outline
@@ -143,12 +195,12 @@ function paint(c, cues, layer, s, record) {
       }
       c.fillText(g, 0, 0)
       if (record)
-        record(a, i, g, [
-          (a.x - 0.5) * w + fit * (center + (tr.dx || 0)),
-          (0.5 - a.y) * h - fit * (tr.dy || 0),
+        record({...a,color:ink}, i, g, [
+          originX + fit * dx,
+          -originY - fit * dy,
           -(tr.rot || 0) * J.DEG,
-          fit * it.size * (tr.s ?? 1) * (tr.sx ?? 1),
-          fit * it.size * (tr.s ?? 1) * (tr.sy ?? 1),
+          fit * it.size * sx,
+          fit * it.size * sy,
           c.globalAlpha,
         ])
       c.restore()
@@ -163,7 +215,9 @@ if (require.main === module) {
   const [file, out] = process.argv.slice(2)
   const p = JSON.parse(fs.readFileSync(file, 'utf8'))
   const { width: w, height: h, fps } = p
-  const frames = require('./render.cjs').validate(p)
+  if (![w,h].every(x => Number.isInteger(x) && x>0) ||
+      ![fps,p.duration].every(x => Number.isFinite(x) && x>0)) throw Error('Invalid text canvas or timebase')
+  const frames = Math.ceil(fps*p.duration-1e-9)
   const cues = compile(p, path.dirname(file))
   if (!cues.length) throw Error('No visible text')
   const c = require('@napi-rs/canvas').createCanvas(w, h).getContext('2d')
@@ -174,7 +228,8 @@ if (require.main === module) {
       paint(c, cues, layer, { w, h, t: f / fps }, (a, i, g, values) => {
         const key = a.id + '-' + i
         if (!tracks.has(key))
-          tracks.set(key, { text: g, layer, color: a.color, outline: a.outline, font: a.font, keys: [] })
+          tracks.set(key, { text: g, layer, color: a.color, outline: a.outline, font: a.font,
+            weight: a.weight ?? 'bold', cue:a.id+1, token:i, keys: [] })
         tracks.get(key).keys.push([f, ...values.map((v) => +v.toFixed(5))])
       })
   }
