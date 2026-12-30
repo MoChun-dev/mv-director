@@ -7,17 +7,18 @@ from direction import require, text, finite
 # review hints, never a substitute for naming the lead in an arbitrary language.
 GESTURES = [
     (r"睁眼|合眼|眨眼|闭眼|抬眼|追视|\bblink\b", r"眼|睑|瞳|目|眸|视线|eye|lid|iris|pupil|gaze|look"),
-    (r"笑起来|露出微笑|开口|\bsmile\b", r"唇|嘴|口|脸|颊|表情|mouth|lip|face|smile"),
     (r"松手|伸手|挥手|握拳|展臂|展开双臂|\breach\b", r"手|指|腕|掌|臂|肘|拳|肩|arm|wrist|hand|finger|elbow|fist"),
-    (r"回头|抬头|低头|转头|\bnod\b", r"头|颈|肩|脸|下巴|head|neck|face|chin"),
+    (r"回头|抬头|低头|转头|\bnod\b", r"头|颈|肩|脸|head|neck|face"),
 ]
 
 
 def lead_hint(shot, parts, warn):
     if not shot.get("animated") or not parts:
         return
+    # A second gesture can accompany the lead, e.g. a blink during a hand action.
+    available=[*parts,*shot.get("motionParts",[])]
     for action, candidates in GESTURES:
-        if re.search(action, shot.get("action", ""), re.I) and not re.search(candidates, " ".join(parts), re.I):
+        if re.search(action, shot.get("action", ""), re.I) and not re.search(candidates, " ".join(available), re.I):
             warn("leadMismatch", "动作与记录部位可能不符，核对主动作或将已完成的姿势标为定格")
 
 
@@ -26,7 +27,7 @@ def lead_hint(shot, parts, warn):
 WIND = re.compile(r"风吹|风中|迎风|海风|阵风|逆风|随风|起风|风里|风掠|风拂|风卷|气流|"
                   r"(?:发梢|发丝|长发|衣摆|旗帜|窗帘|树梢|花瓣).{0,5}(?:飘动|扬起|飞扬|翻飞)|"
                   r"\b(?:wind|windy|gusts?|breeze|windblown|windswept)\b", re.I)
-FLEX = re.compile(r"发梢|发束|头发|刘海|长发|发丝|马尾|围巾|衣摆|裙摆|丝带|飘带|"
+FLEX = re.compile(r"发梢|发束|头发|刘海|长发|发丝|马尾|围巾|衣摆|裙摆|丝带|飘带|\bhem|"
                   r"(?<!c)hair|strand|bangs?|ponytail|ribbon|scarf|cloth|skirt|coat|(?<!s)cape", re.I)
 GAZE = re.compile(r"追视|抬眼|移开视线|转动眼珠|目光.{0,5}(?:移动|转向|追随)|视线.{0,5}(?:转向|追随|上移)|"
                   r"\b(?:eyes? (?:follow|track)|looks? up|shifts? (?:her |his )?gaze)\b", re.I)

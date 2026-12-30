@@ -5,9 +5,10 @@ from pathlib import Path
 import re
 
 from review_common import number
+from performance_audit import character
 from acting_review import lead_hint, response_hints, review_parts, review_space, observed_beats
 
-ACTION = re.compile(r"眨眼|眼睑|追视|转头|回头|抬头|低头|伸手|松手|屈指|指尖|手指|"
+ACTION = re.compile(r"眨眼|眼睑|追视|转头|回头|抬头|低头|伸手|松手|屈指|指尖|手指|衣摆扬起|衣摆飘动|"
                     r"发梢|发丝|飘发|双马尾|触水|点水|鞋尖|脚尖|踢|迈步|落脚|"
                     r"\b(blink|kick|tiptoe|reach|step|turns? (?:her|his|the) head)\b", re.I)
 PERSON = re.compile(r"人物|角色|少女|少年|背影|脸部|人像|眼睛|人脸|双脚|面部|肖像")
@@ -90,7 +91,13 @@ def check_tracks(data, shot, parts, frames, warn):
         if period:
             warn('motionLoop', f'{name} 每 {period} 帧精确重复，复查是否需要错开节奏')
     active = list(tracks.values()) if not parts else [tracks[name] for name in parts if name in tracks and not discrete(name)]
-    if len(active) > 1 and all(not moving([relative(a, b) for a, b in zip(active[0], other)])
+    # Synchronous binocular gaze has a fixed interocular distance. The rig
+    # separately verifies image changes inside each nonoverlapping eye box.
+    meta = data.get("pngRig")
+    bound = meta.get("bindings") if isinstance(meta,dict) else None
+    eyes = (shot.get("pngRig") and isinstance(bound,dict) and parts and
+            all(isinstance(bound.get(k),dict) and bound[k].get("kind")=="eye" for k in parts))
+    if not eyes and len(active) > 1 and all(not moving([relative(a, b) for a, b in zip(active[0], other)])
                                for other in active[1:]):
         warn('rigidParts', '各表演部位相对姿势完全固定，检查是否共用整图平移或旋转')
 
@@ -182,7 +189,7 @@ def motion_notes(plan, path, note, creative=False):
         data = traces.get(str(n))
         observed = isinstance(data, dict) and (data.get('parts') or data.get('contacts'))
         planned = parts or frames or s.get('keyPoses') or s.get('reactionRequired') or observed
-        person = s.get('animated') or planned or ACTION.search(desc) or PERSON.search(desc) or s.get('characterIds')
+        person = character(s) or s.get('animated') or planned or ACTION.search(desc) or PERSON.search(desc)
         if not s.get('animated') and (planned or (person and not s.get('stillReason', '').strip())):
             warn('unmarkedAction', '疑似人物镜头，核对 animated、表演部位或有意静止的理由')
         if creative:
@@ -205,7 +212,7 @@ def motion_notes(plan, path, note, creative=False):
             if s.get('camera', '').strip().lower() not in FIXED and not (
                     s.get('cameraReason', '').strip() or s.get('reveal', '').strip()):
                 warn('cameraReason', '交代机位移动揭示什么，或标明固定机位')
-            if path:
+            if path and not (s.get('animated') is False and s.get('stillReason','').strip() and not planned):
                 if str(n) not in traces:
                     warn('missingMotion', '缺实际曲线，人物动作和缩放未核验')
                 else:

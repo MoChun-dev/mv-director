@@ -10,7 +10,8 @@ from direction import digest
 from review_common import timeline, number
 from scene_review import scene_notes
 from motion_review import motion_notes
-from direction import directing
+from direction import directing, watch_first
+from performance_audit import audit, expression_sheet
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("plan")
@@ -25,15 +26,31 @@ p.add_argument("--video", help="Decode final clip and inspect event / action reg
 p.add_argument("--audio", help="Compare original audio to --video")
 p.add_argument("--page",help="New offline HTML review page linking to --video")
 p.add_argument("--embed-video",action="store_true",help="Include the short MP4 or WebM in --page")
+p.add_argument("--compare-video",help="Optional earlier edit on the same timebase for the linked review page")
 p.add_argument("--annotations",help="Optional viewing notes for --page")
 p.add_argument("--sheet", help="New PNG of sampled evidence from --video")
+p.add_argument("--acting-sheet",help="New PNG of full frames and expression crops for actual character shots")
 p.add_argument("--type-sheet",help="New PNG of each cue's most visible frames against the clean cut")
+p.add_argument("--held-video", help="Same final, with PNG controls frozen and all other layers retained")
 p.add_argument("--clean-video", help="Same cut without lyrics, for visibility checks")
+p.add_argument("--pilot-video", help="Separate short render of direction.pilot, with matching sound")
+p.add_argument("--stage-marks", help="Plan and video bound screen-space head and support measurements")
+p.add_argument("--acting-review", help="Shot-specific intentional holds or jump cuts after checking the pilot")
 a = p.parse_args()
+if (a.pilot_video or a.stage_marks or a.acting_review) and not a.creative:
+    p.error("动作段复核需 --creative")
+if (a.stage_marks or a.acting_review) and not a.video:
+    p.error("实测与复核需 --video")
 if (a.page or a.sheet or a.audio or a.clean_video) and not a.video:
     p.error("--page, --sheet, --audio and --clean-video require --video")
+if a.held_video and not (a.video and a.creative and a.motion):
+    p.error("--held-video requires --creative --video --motion")
+if a.acting_sheet and not a.video:
+    p.error("--acting-sheet requires --video")
 if a.type_sheet and not (a.video and a.clean_video):
     p.error("--type-sheet requires --video and --clean-video")
+if a.compare_video and (not a.page or a.embed_video):
+    p.error("--compare-video requires a linked --page")
 if (a.annotations or a.embed_video) and not a.page:
     p.error("--annotations and --embed-video require --page")
 if a.video or a.score or a.creative:
@@ -106,18 +123,24 @@ def check_lyrics():
         raise ValueError("请先试听并填写布尔值 hasVocals，不能由空歌词推断为无演唱")
     if mode not in ("off", "static", "dynamic"):
         raise ValueError("lyricMode 应为 dynamic、static 或 off")
-    if mode == "off":
-        return {"mode": mode, "lines": []}
     cfg = plan.get("typography", {})
     if not isinstance(cfg, dict):
         raise ValueError("typography 应为对象")
+    renderer = cfg.get("renderer", "canvas")
+    if renderer not in ("canvas", "custom"):
+        raise ValueError("typography.renderer 应为 canvas 或 custom")
     rows = cfg.get("cues")
+    if rows is not None and not isinstance(rows, list):
+        raise ValueError("typography.cues 应为数组")
+    if mode == "off":
+        if "lyricMode" not in plan and (any(text.strip() for _,text in plan.get("lyrics", [])) or
+                any(isinstance(row,dict) and str(row.get("text","")).strip() for row in rows or [])):
+            raise ValueError("存在定时文字但 hasVocals 为 false，复听后核对歌词模式")
+        return {"mode": mode, "lines": []}
     if rows is None:
         raw = plan.get("lyrics", [])
         rows = [dict(at=t, text=text, end=raw[i+1][0] if i+1 < len(raw) else plan["duration"])
                 for i, (t, text) in enumerate(raw)]
-    if not isinstance(rows, list):
-        raise ValueError("typography.cues 应为数组")
     lines = []
     moving = False
     recipes = []
@@ -143,6 +166,11 @@ def check_lyrics():
             raise ValueError(f"第 {i} 条 tokens 拼接必须等于原文")
         if (tokens is not None and "onsets" in row and len(onsets) != len(tokens)) or onsets != sorted(onsets):
             raise ValueError(f"第 {i} 条 onsets 需按词组顺序逐一对应")
+        ids = [n for n, shot in enumerate(shots, 1) if shot["frame"] < last and shot["end"] > first]
+        lines.append(dict(cue=i, first=first, end=last, shots=ids))
+        if renderer == "custom":
+            # The project draws these words. Canvas defaults would describe an unrelated render.
+            continue
         focus = style.get("focus")
         if focus is not None:
             if (not isinstance(focus, dict) or not tokens or type(focus.get("index")) is not int or
@@ -155,8 +183,6 @@ def check_lyrics():
         moving |= (style.get("enter", "glide") != "cut" or
                    (style.get("hold", "still") != "still" and style.get("amount",1)!=0) or
                    style.get("exit", "fade") != "cut" or len(set(onsets)) > 1)
-        ids = [n for n, shot in enumerate(shots, 1) if shot["frame"] < last and shot["end"] > first]
-        lines.append(dict(cue=i, first=first, end=last, shots=ids))
         if a.director and mode=="dynamic":
             if style.get("blocks") is not None:
                 b=style["blocks"]
@@ -181,6 +207,8 @@ def check_lyrics():
                 note("typeLate",ids,f"第 {i} 句的末组未完成入场就清屏")
     if not lines:
         raise ValueError("歌词轨为空，核对 lyrics 或优先使用的 typography.cues")
+    if renderer == "custom":
+        return {"mode": mode, "lines": lines, "renderer": renderer, "motion": "unverified"}
     if mode == "dynamic" and not moving:
         raise ValueError("全轨静态，请补动态排字。用户指定静态时设 lyricMode 为 static")
     # A different coda must not hide a long uniform verse. Intent silences
@@ -199,13 +227,25 @@ def check_lyrics():
         if not reason:
             note("typeRepeat", ids, f"歌词第 {cues[0]}–{cues[-1]} 条连续同版。挑一句重音对照原速试排，"
                  "检查留白、词组时机和阅读顺序。有意统一可写 typography.consistencyReason")
-    return {"mode": mode, "lines": lines, "repeatedRuns": repeated}
+    return {"mode": mode, "lines": lines, "renderer": renderer, "repeatedRuns": repeated}
 
 
 if a.check_lyrics or (a.director and ("hasVocals" in plan or "lyricMode" in plan)):
     try:
         extra["lyrics"] = check_lyrics()
-    except ValueError as e:
+        if a.check_lyrics and extra["lyrics"]["mode"] == "dynamic" and extra["lyrics"]["renderer"] == "canvas":
+            fields = ("width","height","duration","fps","hasVocals","lyricMode","lyrics","typography","colors")
+            payload = {k:plan[k] for k in fields if k in plan}
+            run = subprocess.run(["node", str(Path(__file__).with_name("lyrics.cjs")), "--check",
+                                  str(Path(a.plan).resolve().parent)], input=json.dumps(payload),
+                                 capture_output=True, text=True)
+            if run.returncode:
+                raise ValueError("内置文字轨 检查失败 " + run.stderr.strip())
+            proof = json.loads(run.stdout)
+            if proof["cues"] != len(extra["lyrics"]["lines"]):
+                raise ValueError("内置文字轨 与时间表的歌词句数不同")
+            extra["lyrics"]["trackAudit"] = proof
+    except (ValueError, OSError) as e:
         p.error(str(e))
 elif a.director and ("audio" in plan or plan.get("lyrics") == []):
     note("vocals", [], "试听后标记 hasVocals 并运行 --check-lyrics，空轨不能说明无人声")
@@ -225,7 +265,7 @@ if a.director or a.motion:
             note("figureReference",missed,"全身新画请与母图等高看头部外框、肩腰和落脚点。无同角度全身参照可写 figureReason")
         extra["direction"]["planSha256"] = digest(a.plan)
         trace = json.loads(Path(a.motion).read_text(encoding="utf8")) if a.motion else {}
-        for field,file in (("planSha256",a.plan),("videoSha256",a.video)):
+        for field,file in (("planSha256",a.plan),("videoSha256",a.video),("heldVideoSha256",a.held_video)):
             if file and field in trace and trace[field] != digest(file):
                 raise ValueError(f"曲线与当前文件不符 ({field})，请重新导出")
         if a.score and a.audio:
@@ -237,12 +277,58 @@ if a.director or a.motion:
                                    for rec in trace.get("shots",{}).values()),
                                  decoded=False, audioCompared=False, humanReview="required",
                                  traceBound=bool(a.video and "planSha256" in trace and "videoSha256" in trace))
+        if a.creative or any("pngRig" in s for s in shots):
+            issues = {i for n in notes if n["code"] in {"missingPart", "staticPart", "rigidParts",
+                      "missingCels", "poseCoverage", "lead"} for i in n["shots"]}
+            extra["performance"] = audit(plan, Path(a.plan).resolve().parent, trace,
+                extra["evidence"]["traceBound"], bool(a.video and a.creative), note, issues)
         if a.video:
             from part_checks import review_cutouts
             review_cutouts(shots, Path(a.plan).resolve().parent, note)
             from screen_review import inspect
             extra["screen"] = inspect(plan, extra, a, note)
             extra["evidence"].update(decoded=True, audioCompared=bool(a.audio))
+            png = [i for i,s in enumerate(shots,1) if s.get("pngRig")]
+            if a.creative and png and not a.held_video:
+                note("missingHeld",png,"还需本次合成仅冻结 PNG 局部的 --held-video。内置时间表可直接运行 finish.py")
+                extra["evidence"]["pngScreenCompared"] = False
+                for key in ("unresolved","blocking"):
+                    extra["performance"][key] = sorted(set(extra["performance"][key]).union(png))
+            if a.held_video:
+                from screen_review import check_held
+                from face_review import FaceReview
+                registrations={}
+                for n in png:
+                    data=trace.get("shots",{}).get(str(n),{})
+                    if n not in extra["performance"]["unresolved"] and data.get("pngFace"):
+                        registrations[n]=FaceReview(Path(a.plan).resolve().parent,shots[n-1],data,
+                                                     (plan["width"],plan["height"]))
+                from blink_proof import ScreenLids
+                for n,shot in enumerate(shots,1):
+                    data=trace.get("shots",{}).get(str(n),{})
+                    if "eyeLids" in data and n not in extra["performance"]["unresolved"]:
+                        if not extra["evidence"]["traceBound"] or "heldVideoSha256" not in trace:
+                            raise ValueError("eyeLids 需绑定本版计划、成片及冻结版")
+                        registrations[n]=ScreenLids(data,shot,plan)
+                checks = check_held(plan, a.video, a.held_video, note,registrations=registrations)
+                extra["screen"]["heldComparison"] = checks
+                extra["evidence"]["pngScreenCompared"] = bool(png)
+                for row in checks:
+                    if not row["peakPixels"] or row.get("face",{}).get("blocking"):
+                        for key in ("unresolved","blocking"):
+                            if row["shot"] not in extra["performance"][key]:
+                                extra["performance"][key].append(row["shot"])
+            if a.acting_sheet:
+                extra["actingSheet"] = expression_sheet(plan,a.video,trace,extra["motion"]["reviewShots"],a.acting_sheet)
+        if a.creative:
+            from blink_policy import check as check_blinks
+            check_blinks(plan,extra,bool(a.video),note)
+            from art_evidence import verify_plates, verify_cutouts
+            extra["cutouts"] = verify_cutouts(plan, Path(a.plan).resolve().parent, extra["performance"], note)
+            extra["artBudget"] = verify_plates(plan, Path(a.plan).resolve().parent,
+                                               bool(a.video), extra["performance"], note)
+            from sequence_review import assess
+            assess(plan, extra, a, note, trace)
     except (ValueError, OSError, subprocess.CalledProcessError) as e:
         p.error(str(e))
     for key, prompt in (("role", "这镜让观众新知道或感受到什么？"),
@@ -255,7 +341,7 @@ if a.director or a.motion:
     for key in ("camera", "motif", "animated"):
         if not coverage[key]:
             note("coverage", [], f"未标 {key}，无法核对相关问题")
-    if not (coverage["image"] or coverage["poseId"] or any(s.get("layers") for s in shots)):
+    if not (coverage["image"] or coverage["poseId"] or any(s.get("layers") or s.get("pngRig") for s in shots)):
         note("coverage", [], "未标 image 或 poseId，无法核对原画复用")
     first = 0
     sizes = [s.get("framing", "").strip().lower() for s in shots]
@@ -271,7 +357,16 @@ if a.page:
         write_page(plan, {**extra,"notes":notes}, a)
     except (ValueError,OSError) as e:
         p.error(str(e))
-print(json.dumps({"shots": len(shots), "baseStyle": base, "fields": coverage, **extra, "notes": notes},
+first = {"watchFirst":watch_first(plan, extra)} if a.creative else {}
+print(json.dumps({"shots": len(shots), **first, "baseStyle": base, "fields": coverage, **extra, "notes": notes},
                  indent=2, ensure_ascii=False))
+# A declared final lyric review must not silently pass a clean or empty cut.
+if a.check_lyrics and a.video and extra["lyrics"]["mode"] == "dynamic":
+    if not a.clean_video or any(n["code"] == "missingTextPixels" for n in notes):
+        raise SystemExit(1)
+if extra.get("performance",{}).get("blocking"):
+    raise SystemExit(1)
+if a.pilot_video and not extra["sequence"]["pilot"]["ok"]:
+    raise SystemExit(1)
 if notes and a.strict:
     raise SystemExit(1)

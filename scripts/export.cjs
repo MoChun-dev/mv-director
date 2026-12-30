@@ -6,7 +6,7 @@ const { pipeline } = require('node:stream/promises')
 const { once } = require('node:events')
 const { project } = require('./render.cjs')
 
-async function encode(p, output, from = 0, to = p.duration, sound = true) {
+async function encode(p, output, from = 0, to = p.duration, sound = true, lossless = false) {
   if (
     !(from >= 0 && from < to && to <= p.duration) ||
     Math.abs(Math.round(from * p.fps) - from * p.fps) > 1e-7
@@ -70,21 +70,13 @@ async function encode(p, output, from = 0, to = p.duration, sound = true) {
   }
   fs.mkdirSync(path.dirname(output), { recursive: true })
   if (fs.existsSync(output)) throw Error('Choose a new output file: ' + output)
-  args.push(
-    '-map_metadata',
-    '-1',
-    '-c:v',
-    'libx264',
-    '-pix_fmt',
-    'yuv420p',
-    '-crf',
-    '16',
-    '-movflags',
-    '+faststart',
-    '-f',
-    'mp4',
-    path.resolve(output),
-  )
+  // A proof pair must differ only in the selected controls. Interframe
+  // compression otherwise contaminates protected skin and fine line work.
+  if (lossless && (sound || path.extname(output)!=='.mkv'))
+    throw Error('Use --lossless only with render.cjs and a .mkv proof file')
+  const codec = lossless ? ['-c:v','ffv1','-pix_fmt','bgr0','-f','matroska'] :
+    ['-c:v','libx264','-pix_fmt','yuv420p','-crf','16','-movflags','+faststart','-f','mp4']
+  args.push('-map_metadata','-1',...codec,path.resolve(output))
   const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'inherit'] })
   function* pixels() {
     for (let i = begin; i < end; i++) yield Buffer.from(p.draw(i).data())
@@ -100,12 +92,12 @@ async function main(sound) {
   try {
     const {values,positionals} = require('node:util').parseArgs({
       allowPositionals:true, options:{'no-hit':{type:'boolean'}, 'no-text':{type:'boolean'},
-        solo:{type:'boolean'},pilot:{type:'string'},trace:{type:'string'},freeze:{type:'string',multiple:true}}
+        'freeze-png':{type:'boolean'},lossless:{type:'boolean'},solo:{type:'boolean'},pilot:{type:'string'},trace:{type:'string'},freeze:{type:'string',multiple:true}}
     })
     const [file,out] = positionals
     let [, ,from,to] = positionals
     if (!file || !out || positionals.length>4)
-      throw Error('Usage: timeline.json output.mp4 [fromSeconds toSeconds] [--pilot plan-review.json] [--no-hit] [--no-text] [--solo] [--freeze id] [--trace new.json]')
+      throw Error('Usage: timeline.json output.mp4 [fromSeconds toSeconds] [--pilot plan-review.json] [--no-hit] [--no-text] [--solo] [--freeze id] [--freeze-png] [--lossless] [--trace new.json]')
     if (values.pilot) {
       if (from!==undefined) throw Error('Choose --pilot or a time range')
       const {pilot,planSha256} = JSON.parse(fs.readFileSync(values.pilot,'utf8')).direction
@@ -119,9 +111,9 @@ async function main(sound) {
       throw Error('Use --trace with a full export and new separate path')
     const fps = JSON.parse(fs.readFileSync(file,'utf8')).fps
     const range = from===undefined ? null : [Math.round(Number(from)*fps),to===undefined?Infinity:Math.ceil(Number(to)*fps-1e-9)]
-    const p = await project(file, {range,noHit:values['no-hit'],solo:values.solo,noText:values['no-text'],
-      freeze:values.freeze,trace})
-    await encode(p, out, Number(from ?? 0), Number(to ?? p.duration), sound)
+    const p = await project(file, {range,auditLyrics:sound,noHit:values['no-hit'],solo:values.solo,noText:values['no-text'],
+      freeze:values.freeze,freezePNG:values["freeze-png"],trace})
+    await encode(p, out, Number(from ?? 0), Number(to ?? p.duration), sound, values.lossless)
     if (trace) {
       const hash = require('node:crypto').createHash('sha256')
       for await (const buf of fs.createReadStream(out)) hash.update(buf)

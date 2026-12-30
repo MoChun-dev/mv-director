@@ -3,6 +3,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 import json
 import math
+import re
 from pathlib import Path
 
 
@@ -253,3 +254,80 @@ def directing(plan, note, score_path=None, creative=False):
     if score_path:
         out["score"] = verify_score(plan, json.loads(Path(score_path).read_text(encoding="utf8")))
     return out
+
+
+def watch_first(plan, report):
+    """Surface questions from the local notes without feeding references to art jobs."""
+    shots=plan["shots"]
+    pilot=report["direction"]["pilot"]
+    summary=dict(pilotShot=pilot["shot"], frames=[pilot["first"],pilot["end"]],
+                 unresolved=report.get("performance",{}).get("unresolved",[]), tryEdits=[])
+    perf=report.get("performance",{})
+    coverage=perf.get("blinkCoverage",{})
+    if coverage.get("blocking"):
+        summary["blinks"]=[dict(actor=r["actor"],seconds=r["visibleSeconds"],minimum=r["minimum"],
+                              credit=r["credited"],longest=r["longestGapSeconds"],tryWindows=r["candidateWindows"])
+                           for r in coverage["actors"] if r["visibleSeconds"]]
+    if report.get("cutouts",{}).get("blocking"):
+        summary["cutouts"]=report["cutouts"]["blocking"]
+    if "sequence" in report:
+        seq=report["sequence"]
+        summary.update(pilotRequired=seq["pilotRequired"],sequenceIssues=[
+            dict(code=r["code"],shots=r["shots"]) for r in seq["issues"] if not r.get("review")])
+    notes=Path(__file__).resolve().parents[1]/"references/shot-examples.md"
+    if not notes.is_file():
+        return summary
+    # The artist maintains the short exercise next to its full breakdown.
+    cards={}
+    current=None
+    for line in notes.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            current=line[3:5]
+        if current and line.startswith("**试剪**"):
+            cards[current]=line.removeprefix("**试剪**").strip()
+    def offer(key, ids):
+        if key in cards and ids and len(summary["tryEdits"])<2:
+            summary["tryEdits"].append(dict(source="references/shot-examples.md",section=key,
+                shots=sorted(set(ids)),experiment=cards[key]))
+    phrases=defaultdict(list)
+    cfg=plan.get("typography")
+    rows=cfg.get("cues") if isinstance(cfg,dict) else None
+    for line in report.get("lyrics",{}).get("lines",[]):
+        j=line["cue"]-1
+        words=rows[j]["text"] if rows is not None else plan["lyrics"][j][1]
+        phrase=re.sub(r"[^\w]+","",words.casefold())
+        if phrase:
+            phrases[phrase].append(line)
+    repeated=max(phrases.values(),key=len,default=[])
+    if len(repeated)>1:
+        offer("03",[i for line in repeated for i in line["shots"]])
+    seq=report.get("sequence",{})
+    long_pose=max((row for row in seq.get("widePoses",[]) if row.get("compare")),
+                  key=lambda row:row["frames"],default=None)
+    if long_pose:
+        summary["widePose"]=long_pose
+        offer("06",long_pose["shots"])
+    elif seq.get("styleSpans"):
+        entry=seq["styleSpans"][0]
+        offer("06",entry["shots"]+([entry["returnShot"]] if entry["returnShot"] else []))
+    matches=[i for i,s in enumerate(shots,1) if s.get("matchOut")]
+    offer("02",matches+[i+1 for i in matches if i<len(shots)])
+    cast=defaultdict(list)
+    poses=defaultdict(list)
+    for n,s in enumerate(shots,1):
+        ids=s.get("characterIds")
+        if isinstance(ids,list):
+            for name in ids:
+                if text(name):
+                    cast[name].append(n)
+        if text(s.get("poseId")):
+            poses[s["poseId"]].append(n)
+    reused=max(poses.values(),key=len,default=[])
+    if len(reused)>1:
+        offer("04",reused)
+    shared=Counter(n for ids in cast.values() for n in set(ids))
+    if len(cast)>=3 and any(c>=3 for c in shared.values()) and len(shared)>2:
+        offer("05",shared)
+    elif len(cast)>=2 and len(shared)>1:
+        offer("01",shared)
+    return summary

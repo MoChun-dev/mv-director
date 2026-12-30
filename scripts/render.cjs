@@ -3,6 +3,7 @@ const path = require('node:path')
 const { createCanvas, loadImage } = require('@napi-rs/canvas')
 const lyrics = require('./lyrics.cjs')
 const { stage } = require('./stage.cjs')
+const { openRig } = require('./png-rig.cjs')
 const effects = Object.create(null)
 for (const group of [
   'camera',
@@ -84,11 +85,20 @@ function beatAt(t, beats, bpm) {
   return lo + (t - beats[lo]) / (beats[hi] - beats[lo])
 }
 
-async function project(file, { noHit = false, solo = false, noText = false, trace = null, freeze = [], range = null } = {}) {
+async function project(file, { noHit = false, solo = false, noText = false, auditLyrics = false, trace = null, freeze = [], freezePNG = false, range = null } = {}) {
   const p = JSON.parse(fs.readFileSync(file, 'utf8'))
   const frames = validate(p)
+  require('./face-policy.cjs').checkFaces(p.shots)
+  const permissions=await require('./motion-policy.cjs').reviewMotion(p.shots,path.dirname(file),{},true,false,p.fps,p.duration)
+  if(permissions.issues.length)throw Error(permissions.issues.map(v=>v.message).join('\n'))
   const { width: w, height: h, fps, bpm, shots, colors, start = 0 } = p
-  const cues = lyrics.compile(p, path.dirname(file))
+  const cues = (noText || solo) && p.typography?.renderer === 'custom'
+    ? [] : lyrics.compile(p, path.dirname(file))
+  if (auditLyrics && !noText && !solo && p.lyricMode !== 'off') {
+    if (p.hasVocals === undefined && !cues.length)
+      throw Error('Listen to this excerpt and set hasVocals before exporting with audio')
+    if (cues.length && p.lyricMode !== 'static') lyrics.audit(p, cues)
+  }
   const resolve = (rel) => path.resolve(path.dirname(file), rel)
   const images = new Map()
   async function load(src) {
@@ -96,23 +106,28 @@ async function project(file, { noHit = false, solo = false, noText = false, trac
     return images.get(src)
   }
   for (const shot of shots) shot.frame = Math.round(shot.at * fps)
-  const stages = []
+  const stages = [], controls = new Set()
   for (const [i,shot] of shots.entries()) {
     const length = (shots[i+1]?.frame ?? frames)-shot.frame
     if (range && (shot.frame+length<=range[0] || shot.frame>=range[1])) {
       stages.push(null)
       continue
     }
+    if (shot.pngRig !== undefined && (typeof shot.pngRig!=='string' || !shot.pngRig || shot.image))
+      throw Error('Use shot.pngRig for an actor and layers for other artwork. Remove shot.image at '+shot.at)
     if (shot.image) await load(shot.image)
-    stages.push(await stage(shot, length, w, h, load))
+    const rig = shot.pngRig ? await openRig(resolve(shot.pngRig),fps,length) : null
+    if (rig) for (const id of rig.parts) controls.add(id)
+    stages.push(await stage(shot, length, w, h, load, rig))
   }
   if (trace) {
-    if (solo || noText || noHit || freeze.length) throw Error('Capture trace on the final render only')
+    if (solo || noText || noHit || freeze.length || freezePNG) throw Error('Capture trace on the final render only')
     Object.assign(trace,{fps, start, frames, shots:{},
       planSha256:require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex')})
   }
+  if (freezePNG && !controls.size) throw Error("No PNG rig in the requested range")
   for (const id of freeze)
-    if (!shots.some(s=>s.layers?.some(l=>l.id===id))) throw Error('Unknown freeze layer: '+id)
+    if (!controls.has(id) && !shots.some(s=>s.layers?.some(l=>l.id===id))) throw Error('Unknown freeze layer: '+id)
   const canvas = createCanvas(w, h)
   const c = canvas.getContext('2d')
   function draw(frame) {
@@ -148,7 +163,7 @@ async function project(file, { noHit = false, solo = false, noText = false, trac
       if (!noText) lyrics.paint(c, cues, 'back', s)
     }
     const data = trace && stages[i] && (trace.shots[i+1] ??= {})
-    if (stages[i]) stages[i](c,frame-shot.frame,{solo,trace:data,freeze})
+    if (stages[i]) stages[i](c,frame-shot.frame,{solo,trace:data,freeze,freezePNG})
     const image = images.get(shot.image)
     if (image) {
       const k = Math.max(w / image.width, h / image.height)

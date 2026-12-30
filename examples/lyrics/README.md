@@ -13,4 +13,4 @@ blender -b --factory-startup --app-template Video_Editing --python-exit-code 1 -
 
 在已有 Blender 工程里，先按[备份流程](../../references/blender.md)保存和备份，加载 [blender_type.py](../../scripts/blender_type.py) 的 add(scene, data, font_path, first, front, back)。data 是 glyphs.json 读出的对象，first 是片段在场景中的起帧。默认后景文字从通道 3 排起，人物预留通道 11，前景文字从 12 起。按实际工程安排上下层，先检查通道和旧文字，避免重复导入。脚本不会自动保存已有工程。
 
-动效使用 [JIZURA](../../vendor/jizura/README.md) 的选定动画配方。更多字段见[动态排字](../../references/typography.md)。
+本例使用随包的 Canvas 绘制文字。项目也可自行设计与渲染。更多字段见[动态排字](../../references/typography.md)。

@@ -253,8 +253,22 @@ class Direction(unittest.TestCase):
         self.assertIsNone(result['screen']['regions'][0]['peak'])
         self.assertGreater(result['screen']['lyricComparison'][0]['visibleFrames'],6)
         self.assertIn('missingTextPixels',self.notes('--video','off.mp4','--clean-video','off.mp4',curves=False))
+        def verify(video, *clean, status=0):
+            return self.call('storyboard-lint.py','t.json','--video',video,'--check-lyrics',
+                             *clean,status=status)
+        verify('on.mp4',status=1)
+        verify('off.mp4','--clean-video','off.mp4',status=1)
+        self.assertEqual(verify('on.mp4','--clean-video','off.mp4')['lyrics']['trackAudit']['movingCues'],[1])
         self.call('render.cjs','t.json','frozen.mp4','--solo','--freeze','panel')
         self.assertTrue({'weakEvent','quietROI'}<=self.notes('--video','frozen.mp4',curves=False))
+        self.plan['typography']['renderer']='custom'
+        self.put('t.json',self.plan)
+        verify('on.mp4',status=1)
+        verify('off.mp4','--clean-video','off.mp4',status=1)
+        custom=verify('on.mp4','--clean-video','off.mp4')
+        self.assertNotIn('trackAudit',custom['lyrics'])
+        self.assertEqual(custom['lyrics']['motion'],'unverified')
+        self.assertGreater(custom['screen']['lyricComparison'][0]['visibleFrames'],6)
 
     def test_local_isolation_positive_and_negative(self):
         self.cards()

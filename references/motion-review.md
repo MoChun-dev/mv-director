@@ -1,5 +1,17 @@
 # 人物动作验收
 
+## 三级权限核验
+
+素材就位后，在 Skill 根目录运行 `node scripts/motion-policy.cjs 计划.json`。报告按镜列 `local`（局部绑定）、`layered`（独立部件或模型）、`poses`（整姿换画）。内置渲染在编码前再查，外部合成由 `--creative` 连同实测复查。返回 1 先修素材或分镜。
+
+| 级别 | 可用证据 | 不成立时 |
+| --- | --- | --- |
+| 默认允许眼球、眼睑、独立发束、衣摆边缘 | [局部绑定](png-performance.md)或对位换画。逐项开关，眼角、肩线、衣缝与嘴保持 | 缩小到真实自由边、补画或保持。眼神无需每张都动 |
+| 可靠分层才允许头颈、肩膀、躯干、手脚、饰品 | [独立透明层](stage.md)含支点、父级和逐帧曝光，或[真实模型](live2d.md)的对应绑定。关掉部件看补底，单看首帧、极值和返回的接缝及遮挡 | `unreliableLayer` 先拆层、补底或另画姿势切入。复制人物整图、写一个部位名都无法证明分层 |
+| 禁止口型变化和在整张人物原画上做局部像素拉伸 | 原画唇形保持，所有局部都来自获准的独立层。自编合成保留相同约束 | `mouthMotion`、`flatWarp` 直接移除此驱动。不能改名、换滤镜或缩小幅度来保留 |
+
+终检按成片帧率重放 PNG 绑定的每一帧，包含两个关键帧之间的过渡。`invalidBinding` 核对通道、部位、透明边界、动作文件和回放。`unregisteredMotion` 核对全部实测部位。`unsealedActor` 重新导出逐帧 `pngIntegrity`，勿补写。`outsideBindings` 对比同帧冻结版，检查绑定范围外的连片变化、机位和随机种子。不要放宽保护区来消除提示。仅凭命名、文件指纹或帧差，无法辨认图层画的是哪个部位，也无法排除所有自编后期变形。完成前在实际尺寸检查轮廓和原速表演。
+
 ## 分镜与备料
 
 人物镜头先决定观众需要看懂哪个动作。按[人物动画](character-animation.md)列关节、支点、遮挡、需补画处和必须静止的部位。写入项目分镜；批量任务把对应动作和分层要求也写进该镜 shotNotes，确认生成的 prompt 有这些要求。
@@ -9,11 +21,29 @@
 - 固定镜头写 `camera: "fixed"`。有运镜写路径与 `cameraReason` 或 `reveal`。人物相对场景确有纵深位移或有意夸张比例，写 `depthReason` 并核对地面、遮挡和透视。
 - 制作前运行 `python scripts/storyboard-lint.py plan.json --director`。查看 motion.reviewShots，和实际人物镜头逐一比对。名称与动作词仅用于提示漏标，不能识别所有语言、代词或无文字的镜头。逐项处理误标或缺少的动作设计，不得只补标签。
 
+## 先核对眼和嘴
+
+- 原画先跑 `node scripts/face-policy.cjs 计划.json --drawn`。逐格看过再填 `expression.observedMouth`。微张或见牙也算 open，无脸和遮嘴镜不隔断相邻检查。看到 `consecutiveOpenMouth` 或 `unexpectedOpenMouth` 就返修原画。
+- [PNG 绑定](png-performance.md)看 `faces.png`。先在同一张原画上比眼珠起止，固定睫毛、眼角和嘴部。`noIrisMotion` 检查遮挡后有无虹膜变化，`noScreenGaze` 检查实片眼裂内和冻结版是否有差异。单独眨眼不能算移眸。`repeatedGaze` 提醒三镜以上的归一化视线轨迹雷同。回看每镜是否真的在看手或对方，有意呼应可保留。
+- `rig.frame` 返回的人物画布只读，直接交给 `rig.observe`，渲染器检查整张画布的指纹。`mouthLeak` 表示成片和冻结版有局部差异，先查投影与遮罩。`mouthDrift` 和 `protectDrift` 对照原画纹理，复看字幕、前景和剪辑切片。遮挡时核对实际经过该区域的帧，不能拿首帧前景当作嘴或肩的基准。
+
 ## 对照镜内动作与实测部位
 
 主部位写进 performance.lead，另有跟随时 motionParts 写全，例如 `["iris","scarf"]`。对应实际图层或控制点 id。每个部位都需要局部轨迹或不同曝光，不能用环境位移抵数。复看换画时比较具体姿势，图像指纹只能证明换过图。
 
 `--creative` 额外提示以下风险。gazePlan 要求复看追视起止，windResponse 提醒检查人物是否受风，layerPlan 提醒核对柔性部位的拆层依据。这些提示只读取计划描述和部位名称，无法识别画面，误报可按真实表演复核。已有绑定时检查其隔离范围，勿为消除提示重复画图。刻意静止可在 responseReason 写明受力或叙事依据，整个人物静止还应保留 stillReason。
+
+## 人物成片终检
+
+内置时间表运行 [finish.py](rendering.md)。分步或自编合成用 `storyboard-lint.py 计划.json --creative --video 成片.mp4 --motion 本版.json --acting-sheet 表演.png`。有词同时传 `--check-lyrics --clean-video 无字.mp4`，有原声传 `--audio 原音`。普通 `--director` 可以只诊断。只有 PNG 时用[局部动作驱动](png-performance.md)，内置导出带 `--trace 本版.json`。自编渲染器记录绘制时的部位值及文件散列。不要从音频或时间表推算实测。
+
+- pngRig 终检需 `--held-video 冻结版.mp4`。只冻结该人物的局部参数，保持其他因素相同。检查 screen.heldComparison。在成片分辨率比较任一通道差异超过 36 的像素，rawPeakPixels 记录原始峰值，peakPixels 只计有相邻变化的像素，含斜向。无差异时查是否出画或盖住。指定区域差异小只提示，有意闭眼或停顿要看镜头判断。背景或编码差异也可能产生变化，仍要看局部开关对照。
+- [眨眼验收](png-performance.md#先排连续表演再绑定眼睛)同时检查次数、最长可见空档与每一次实片曝光。PNG 使用绑定自动记录。其他模型或逐帧合成器在 `--motion` 对应的镜头中将 `eyeLids` 按实际 `motionParts` 眼睑 ID 分组。每帧记录 `[开度,x,y,w,h]`，0 闭 1 睁，后四项是成片中的眼框整数坐标。另交只冻结眼睑为睁眼的 `--held-video`，其他表演保持一致，实测文件绑定 `planSha256`、`videoSha256` 和 `heldVideoSha256`。缺少对照时不能宣称验证过眨眼。
+- 单张 image 由外部模型或分层驱动时，`motionDriver:"model"` 或 `"layers"` 还需配对应的模型绑定或独立图层和实测。真实换画在 performance.mode 写 cel 或 snap，并检查换画表。只移动一张人物图不能作为局部表演。
+
+- performance 统计角色、姿势、演员层与表演计划。`--creative` 初排即检查[整段定格与短测选择](sequence-checks.md)。`--creative --video` 另对确知的人物镜头检查缺失的表演、未执行的主动作或版本错配，未解决项写入 blocking，退出 1。文字推断只提示。道具姿势用 `subjectType:"object"`。有意不动的人物用 `animated:false` 和 `stillReason`，同时去掉冲突的主动作承诺。不要为了通过而关闭动画、删标记或伪造记录。
+- 表演拼图每行显示实片全帧与三个时刻。优先抽眼部变化较大的帧，缺数据看镜中，超过 25 镜均匀抽样。先不看文案复述动作，再核意图。局部像素变化无法排除闭眼穿帮、角色遮挡或机械表演。拿不到旧片图层时明确未核实项。
+- 用 `performance.eyeRhythm.shots` 对照同一角色的计划与实际移眸、眨眼帧。缺失记录不算保持。跨切镜看一次反应是否被演了两遍。`screen.heldComparison[].face` 的 `lids` 记录合眼时的画面差异，`protected` 记录抵消运镜后的纹理复核。外加字幕或真实遮挡也会触发提示。用[局部开关](png-performance.md)定位，保留有意的静止和遮挡。
 
 ## 四项复核
 

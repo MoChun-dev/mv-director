@@ -12,8 +12,35 @@ from review_common import check_rate, decoded, mosaic
 from mv import RATE, check_audio, pcm, probe
 
 
+def presented_audio(video, duration):
+    """Keep overrun visible, except for a padded final AAC packet outside its track."""
+    samples = pcm(video, 0, duration+.2)
+    if len(samples) <= round(duration*RATE):
+        return samples, 0
+    data = subprocess.check_output(["ffprobe","-v","error","-select_streams","a:0",
+        "-show_entries","stream=codec_name,start_time,duration,sample_rate","-of","json",
+        str(Path(video).resolve())])
+    for track in json.loads(data)["streams"]:
+        if track.get("codec_name") != "aac":
+            continue
+        try:
+            rate = int(track["sample_rate"])
+            start = float(track["start_time"])
+            length = float(track["duration"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if rate <= 0 or not math.isfinite(length):
+            continue
+        stop = round(length*RATE)
+        padding = len(samples)-stop
+        if (abs(start)<.001 and abs(length-duration)<.001 and
+                0 < padding <= math.ceil(1024*RATE/rate)+1):
+            return samples[:stop], padding
+    return samples, 0
+
+
 @contextmanager
-def reader(file, fps, size, frames=None, *, rgb_window=None):
+def reader(file, fps, size, frames=None, *, rgb_window=None, max_edge=480):
     check_rate(file, fps)
     info = probe(file)
     require((info["width"],info["height"]) == size, "视频尺寸与时间表不符")
@@ -31,7 +58,7 @@ def reader(file, fps, size, frames=None, *, rgb_window=None):
         require(abs(float(row.get("best_effort_timestamp_time", "inf"))-i/fps) < max(.0011,.1/fps),
                 f"第 {i} 帧时间戳与 CFR 时间表不符，请检查片头偏移或可变帧率")
     w,h = size
-    factor = min(1, 480/max(w,h))
+    factor = min(1, max_edge/max(w,h))
     sw,sh = max(1,round(w*factor)), max(1,round(h*factor))
     if rgb_window is None:
         vf, fmt, shape = f"scale={sw}:{sh}:flags=area,format=gray", "gray", (sh,sw)
@@ -228,15 +255,17 @@ def inspect(plan, report, args, note):
                 by_frame=dict(zip(unique,paths))
                 mosaic([(by_frame[f],None,f"Cue {i:02}    {label}    F{f:04}    {f/fps:.3f}s")
                         for i,f,label in items],args.type_sheet,2)
-        if np.any((np.array(differences)>.001) & ~mask):
-            note("dirtyReference", [], "无歌词区仍有明显差异，检查清屏和无字版是否同一次剪辑")
+        stray = np.flatnonzero((np.array(differences)>.001) & ~mask)
+        if len(stray):
+            result["offCueFrames"] = stray.tolist()
+            note("dirtyReference", [], f"无歌词区第 {stray[0]} 帧起共 {len(stray)} 帧有差异，检查清屏、时间舍入与无字版剪辑")
     if args.audio:
         x = pcm(args.audio,plan.get("start",0),plan["duration"])
-        y = pcm(args.video,0,plan["duration"]+.2)
+        y, padding = presented_audio(args.video,plan["duration"])
         require(min(len(x),len(y)) >= 1, "音频为空")
         rows, ok = check_audio(x,y,fps)
         ok = bool(ok and abs(len(y)/RATE-plan["duration"])<.04 and abs(len(x)/RATE-plan["duration"])<.01)
-        result["audio"] = dict(aligned=ok, windows=rows)
+        result["audio"] = dict(aligned=ok, windows=rows, rate=RATE, trailingPadding=padding)
         if not ok:
             note("audio", [], "原声对齐未确认，请查静音、重混、时长和音轨偏移")
     if args.sheet:
@@ -247,4 +276,72 @@ def inspect(plan, report, args, note):
         with decoded(args.video, ordered) as paths:
             mosaic([(path,None,f"F{f:04}    {f/fps:.3f}s") for f,path in zip(ordered,paths)],args.sheet,4)
         result["samples"] = ordered
+    return result
+
+
+def connected_count(changed):
+    """Ignore isolated codec specks. Keep one-pixel-wide diagonal strokes."""
+    linked = np.zeros_like(changed)
+    for a,b in ((np.s_[:-1,:],np.s_[1:,:]),(np.s_[:,:-1],np.s_[:,1:]),
+                (np.s_[:-1,:-1],np.s_[1:,1:]),(np.s_[:-1,1:],np.s_[1:,:-1])):
+        pair = changed[a] & changed[b]
+        linked[a] |= pair
+        linked[b] |= pair
+    return int(np.count_nonzero(linked))
+
+
+def check_held(plan, video, reference, note, *, registrations=None):
+    """Compare the encoded final to an otherwise identical frozen-character pass.
+
+    Decode at delivery resolution. A difference is necessary, not sufficient:
+    an unrelated overlay or compression can also change pixels.
+    """
+    shots, fps = plan["shots"], plan["fps"]
+    size = plan["width"],plan["height"]
+    end = shots[-1]["end"]
+    require(registrations or any(s.get("pngRig") for s in shots), "缺 pngRig 或有眼睑区域的 eyeLids，不能核对冻结人物版")
+    result=[]
+    with reader(video,fps,size,end,rgb_window=(0,end)) as final, \
+         reader(reference,fps,size,end,rgb_window=(0,end)) as held:
+        for n,s in enumerate(shots,1):
+            face=(registrations or {}).get(n)
+            roi = (s.get("expression") or {}).get("roi",s.get("keepClear")) if s.get("pngRig") else None
+            if roi is not None:
+                check_roi(roi,plan)
+                x,y,w,h=roi
+            peak=focus=count=raw_peak=raw_focus=0
+            when=local=None
+            for f in range(s["frame"],s["end"]):
+                a,b=final(),held()
+                if not s.get("pngRig") and face is None:
+                    continue
+                # Select pixels with a large change in any channel. Do not
+                # mistake proof that an exposure changed for pose recognition.
+                diff = np.abs(a.astype(np.int16)-b) > 36
+                changed = diff[:,:,0] | diff[:,:,1] | diff[:,:,2]
+                if face is not None:
+                    face.observe(f-s["frame"],f,a,changed,connected_count)
+                raw_peak = max(raw_peak,int(np.count_nonzero(changed)))
+                pixels = connected_count(changed)
+                if pixels:
+                    count+=1
+                if pixels > peak:
+                    peak,when=pixels,f
+                if roi:
+                    area = changed[y:y+h,x:x+w]
+                    raw_focus = max(raw_focus,int(np.count_nonzero(area)))
+                    inside = connected_count(area)
+                    if inside>focus:
+                        focus,local=inside,f
+            if not s.get("pngRig") and face is None:
+                continue
+            if not peak:
+                note("noScreenMotion",[n],"冻结人物后成片无明显差异，核对是否画到镜外、被遮挡或误用同一视频")
+            elif roi and not focus and (s.get("expression") or {}).get("eyeBeats")!=[]:
+                note("quietFace",[n],"指定区域与冻结版差异不明显。复查位置、景别和表演可读性，有意闭眼或保持表情可保留")
+            result.append(dict(shot=n,changedFrames=count,peakPixels=peak,peakFrame=when,
+                               rawPeakPixels=raw_peak,roiRawPeakPixels=raw_focus if roi else None,
+                               roi=roi,roiPeakPixels=focus if roi else None,roiPeakFrame=local))
+            if face is not None:
+                result[-1]["face"]=face.finish(n,note)
     return result

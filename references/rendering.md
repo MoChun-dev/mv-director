@@ -10,7 +10,17 @@
 - bpm 必填正数。可在顶层写 beats，如 [0.16,0.68,1.15]，填片内每拍秒数，严格递增且小于 duration。拍间线性插值，两端沿最近间距外推。只有一拍时按 bpm 以该拍为零，无拍表时以项目起点为零。beats 驱动取用 beat / phase 的图层，不改变剪辑点。镜头起点舍入到最近帧，终点不含。局部导出的起点应对齐一帧。
 - colors 依次为底色、文字、主强调、辅助强调，使用六位十六进制色值。shots 按 at 严格递增，不得落在同一帧。fx 取自[动效索引](../effects/INDEX.md)。图片与音频相对 JSON 解析，仅使用可信本地素材。图片按填满裁切。
 - 镜内可设 `"bgFx":["rain"],"image":"actor.png","fx":["title"]`。角色图需透明留空，全幅不透明图会遮住背景。sceneMode、sceneAction、accents、impactFrames 只供规划和检查，不会自动创建动效。
-- 这是程序图形和静帧合成工具。角色原画、复杂骨骼、视频图层和歌词识别需要另行准备。已有剪辑工程优先保留其时间和素材关系。
+- 人物局部表演按[单图分层](png-performance.md)使用 `pngRig` 代替该镜的 image。背景和前景用 layers。角色原画、复杂骨骼、视频图层和歌词识别另行准备。已有剪辑工程优先保留其时间和素材关系。
+
+## 成片和对照一起出
+
+内置时间表先做难镜，核对原画与表演后用一条命令出整段。要求新的输出目录。音源相对时间表，试听后填写 hasVocals。无声测试不写 audio。`--score`、`--annotations` 和 `--compare-video` 按需追加。
+
+```sh
+.venv/bin/python scripts/finish.py work/timeline.json build/take01
+```
+
+先看 plan-review.json 里的 watchFirst。已确定的人物镜头缺表演或停顿依据时先修计划。命令自动生成 final.mp4、motion.json 和适用的冻结版、无字版、表演与歌词拼图。核对 review.json，打开 review.html 逐帧比较，再按原速复看。自编渲染、外部工程或旧片诊断沿用[独立核对](directing.md)，避免用内置渲染覆盖已有合成。
 
 ## 先单帧，再带声片段，最后全段
 

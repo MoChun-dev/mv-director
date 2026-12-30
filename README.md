@@ -7,7 +7,11 @@
 ## 从分镜到成片
 
 - [音乐分析与运动诊断](references/production.md)把实际拍点写进时间线，导出后检查动作变化和目标拍的距离。
-- [动态文字示例](examples/lyrics/README.md)用 JIZURA 的入场、保持和退场配方，支持中文分词、前后景和 Blender 可编辑文字轨。第三方模块保留[上游 MIT 许可](vendor/jizura/LICENSE)。
+- [样片导演拆解](references/shot-examples.md)按运镜、转场、排字、有限动画、群像叙事和画法切换选取，含原片时间链接。
+- 有唱词时先[核词和对时](references/music-analysis.md)，自行设计动态排字，再用无字对照检查实际成片。支持用户指定的无字或静态版。
+- 自编排字可直接接入工程。可选的 [Canvas 示例](examples/lyrics/README.md)支持中文分词、前后景和 Blender 可编辑文字轨。
+- [人物 PNG 分层](references/png-performance.md)用 Live2D 曲线选择性驱动眼球、眼睑、独立发束和衣摆边缘。同一阵风下，发梢和布料可以先后回稳。按角色累计眼睛可见时长，逐次核对成片眨眼。`protect` 检查肩颈、腰线是否被误带。[人物裁片](references/png-performance.md#人物底色与透明边缘)优先真透明，可选绿幕，入库与合成时检查底色、针孔和残边。
+- [三级动作权限](references/motion-review.md#三级权限核验)要求头颈、肩膀、躯干、手脚、饰品具有可靠分层。禁止动口型和直接对整张人物原画做局部像素拉伸。原画默认闭唇，微张也不连用。
 - [原画队列与任务分工](references/production.md)支持普通时间表和可选的 [CoPulse 协作](references/copulse.md)。生成器由宿主或创作者提供，任务目录可以离线使用。
 
 ## 作品展示 · Floomin’ All Day — Nocturne
@@ -72,6 +76,8 @@ npm run demo
 | ![千禧](assets/previews/y2k.jpg) | ![绘本](assets/previews/dreamy.jpg) | ![拼贴](assets/previews/collage.jpg) | ![电影](assets/previews/cinematic.jpg) | ![几何](assets/previews/motion.jpg) |
 
 示意图只供选风格。创作时只采用选中的[画风提示词](references/styles.js)，角色、场景与配色可独立指定。客户端不支持内嵌选择器时，解压后用浏览器打开 `assets/chooser.html`，选好后将需求复制回对话。
+
+未指定画风时，按光照给首张人物原画选用[日景、中性或夜景画法参考](references/art-direction.md)，后续沿用本片定稿。缺少角色图时按镜头需要[补画人设](references/character-bible.md)。随包三视图只示范设定页排版，禁止作为分镜输入。
 
 ## GPT 原画的本地去噪
 

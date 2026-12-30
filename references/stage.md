@@ -1,5 +1,9 @@
 # 原画曝光表和镜头分层
 
+人物 PNG 可用 [pngRig](png-performance.md) 驱动眼睛、独立发束与衣摆边缘。每镜一个绑定，其他图层正常叠放。需要身体或饰品运动时，按[三级权限](motion-review.md#三级权限核验)另拆 `role:"part"`。用 `parent:"pngActor"` 接到 pngRig，或按下例接到已声明的 actor 或 part。
+
+独立部位的每张曝光都要有实色和真实透明轮廓，为连接处显式设置 `pin` 或使用 `marks` 和 `span`。先看隐藏后是否仍留下旧手或空洞，再看接缝从极值回落。裁一块不透明皮肤、给原图改文件名、标 `isolated:true` 都不足以证明分层。自编图层按同一曝光表记录 `cels`，使用 `stage.cjs` 的 `exposed` 获取裁片指纹。逐帧核对显示的素材，完全不可见时记录 null。
+
 随包 Node 渲染器可直接播放分层原画和外部工具烘焙的透明帧。按[渲染说明](rendering.md)准备 width、height、fps、bpm、duration、colors、audio 等，镜头保留 fx 数组。原有 shot.image 适用于单图。多层改用 shot.layers，两者互斥。以下字段合入同一镜头，数值仅示意。
 
 ```json
@@ -11,7 +15,7 @@
     {"id":"body","role":"actor","image":"body.png","x":720,"y":400,"width":640},
     {"id":"arm","role":"part","parent":"body","image":"arm.png","pin":[0.5,0.1],"width":130,
      "x":-96,"y":-102,"keys":[{"frame":12,"angle":-8},{"frame":21,"angle":32,"ease":"out"},{"frame":30,"angle":29}]},
-    {"id":"hand","role":"part","parent":"arm","x":0,"y":167,
+    {"id":"hand","role":"part","parent":"arm","pin":[0.48,0.09],"x":0,"y":167,
      "cels":[{"frame":0,"image":"a.png"},{"frame":14,"image":"b.png"},{"frame":19,"image":"c.png"}]},
     {"id":"frame","image":"foreground.png","depth":1.7,"width":1680}
   ]

@@ -1,5 +1,5 @@
 // Independent from cuts. Timings are clip seconds, including after seeking.
-const J = require('../vendor/jizura/motion.cjs')
+const { createHash } = require('node:crypto')
 const { GlobalFonts } = require('@napi-rs/canvas')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -14,10 +14,17 @@ function compile(p, dir) {
     throw Error('Invalid lyricMode')
   if (p.hasVocals !== undefined && typeof p.hasVocals !== 'boolean')
     throw Error('hasVocals must be a boolean')
-  if (mode === 'off' || (p.hasVocals === false && !mode)) return []
-  const required = p.hasVocals || mode || p.lyrics?.some((row) => row[1]?.trim())
+  if (mode === 'off') return []
+  const timed = p.lyrics?.some(row => row[1]?.trim()) || p.typography?.cues?.some(row => row.text?.trim())
+  if (p.hasVocals === false && !mode) {
+    if (timed) throw Error('Timed lyrics conflict with hasVocals=false. Check the recording and lyricMode.')
+    return []
+  }
+  const required = p.hasVocals || mode || timed
   if (!p.typography && !required) return []
   const cfg = p.typography || {}
+  if (cfg.renderer === 'custom') throw Error('Use the project’s custom text renderer or export a clean plate with --no-text')
+  if (cfg.renderer !== undefined && cfg.renderer !== 'canvas') throw Error('Unknown typography.renderer')
   const cues =
     cfg.cues ?? p.lyrics?.map(([at, text], i) => ({ at, text, end: p.lyrics[i + 1]?.[0] ?? p.duration }))
   if (!Array.isArray(cues) || (required && !cues.some((cue) => cue.text?.trim())))
@@ -28,7 +35,7 @@ function compile(p, dir) {
     ['Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Heiti SC'].find((f) => families.includes(f))
   if (cfg.fontFile) {
     const file = path.resolve(dir, cfg.fontFile)
-    font = 'MV' + J.sid(file)
+    font = 'MV' + createHash('sha256').update(file).digest('hex').slice(0, 12)
     if (!fs.existsSync(file) || !GlobalFonts.registerFromPath(file, font)) throw Error('Cannot register font')
   } else if (font && !families.includes(font)) throw Error('Font unavailable: ' + font)
   const portrait = p.height > p.width
@@ -118,46 +125,71 @@ function compile(p, dir) {
   )) throw Error('No lyric motion: add dynamics or specify lyricMode "static"')
   return compiled
 }
+// Optional Canvas renderer. Compute every state from clip time for random seeking.
+const unit = x => Math.min(1, Math.max(0, x))
+function smooth(start, end, t) {
+  const u = unit((t - start) / (end - start))
+  return u * u * (3 - 2 * u)
+}
+function glyphMotion(a, t, i, size) {
+  const age = t - a.at
+  const onset = a.onsets?.[i] ?? a.at
+  const intro = unit((t - onset) / a.inDur)
+  const tail = smooth(a.end - a.outDur, a.end, t)
+  const hold = (a.amount ?? 1) * Math.sin(age * Math.PI)
+  const tr = { dx: 0, dy: 0, scale: 1, angle: 0, alpha: 1, blur: 0 }
+  if (a.enter === 'type' && !a.onsets && age < a.inDur * i / a.glyphs.length) return null
+  if (a.enter !== 'cut' && a.enter !== 'type') {
+    const remaining = (1 - intro) ** 3
+    tr.alpha = smooth(0, .8, intro)
+    if (a.enter === 'drop') tr.dy -= size * remaining
+    if (a.enter === 'spin') tr.angle -= remaining * Math.PI / 3
+    if (a.enter === 'pop') tr.scale += .12 * Math.sin(Math.PI * intro) - .4 * remaining
+    if (a.enter === 'blur') tr.blur = size * .15 * remaining
+    if (a.enter === 'glide') {
+      tr.dx += size * remaining * (a.blocks?.[i][3] ?? 0)
+      tr.dy += size * remaining * (a.blocks?.[i][4] ?? .36)
+    }
+  }
+  if (a.hold === 'drift') tr.dx += size * .15 * hold
+  if (a.hold === 'breathe') tr.scale *= 1 + .025 * hold
+  if (a.hold === 'wave') tr.dy += size * .09 * (a.amount ?? 1) * Math.sin(5 * age - .7 * i)
+  if (a.exit !== 'cut') tr.alpha *= 1 - tail
+  if (a.exit === 'shrink') tr.scale *= 1 - .5 * tail
+  if (a.exit === 'blur') tr.blur = size * .15 * tail
+  if (a.exit === 'scatter') {
+    tr.dx += size * tail * Math.sin(2.4 * i)
+    tr.dy -= size * tail * Math.cos(2.4 * i)
+    tr.angle += (i % 2 ? -.4 : .4) * tail
+  }
+  return tr
+}
 function paint(c, cues, layer, s, record) {
   const { t, w, h } = s
   for (const a of cues) {
     if (a.layer !== layer || t < a.at || t >= a.end) continue
     c.save()
-    const lt = t - a.at,
-      env = { lt, W: w, H: h, fx: { motion: 1 } }
-    const it = {
-      size: Math.min(w, h) * a.size,
-      x: 0, seed: a.id + 1,
-      charFns: [],
-      _m: { lay: { N: a.glyphs.length } },
-    }
-    if (a.enter !== 'glide') J.ENTER[a.enter].apply(env, it, J.clamp(lt / a.inDur), a)
-    env.fx.motion = a.amount ?? 1
-    J.HOLD[a.hold].apply(env, it, env.fx.motion, a)
-    if (a.exit === 'fade') it.alpha = (it.alpha ?? 1) * (1 - J.smooth(a.end - a.outDur, a.end, t))
-    else J.EXIT[a.exit].apply(env, it, J.clamp((t - a.end + a.outDur) / a.outDur), a)
-    if (it.blur > .01) c.filter = 'blur(' + (it.blur * Math.min(w,h)/1080) + 'px)'
-    const fn = J.combineChar(it.charFns)
-    c.font = (a.weight ?? 'bold') + ' ' + it.size + 'px "' + a.font + '"'
+    const size = Math.min(w, h) * a.size
+    c.font = (a.weight ?? 'bold') + ' ' + size + 'px "' + a.font + '"'
     c.textAlign = 'center'
     c.textBaseline = 'middle'
     const accent = a.focus
     const sizeAt = i => accent?.index===i ? (accent.scale??1.2) : 1
     // Reserve maximum advance up front. Revealing a word won't shift its neighbours.
-    const widths = a.glyphs.map((g,i) => (a.vertical?it.size:c.measureText(g).width)*sizeAt(i))
-    const gap = it.size * ((a.tracking??.045) + (it.track || 0))
+    const widths = a.glyphs.map((g,i) => (a.vertical?size:c.measureText(g).width)*sizeAt(i))
+    const gap = size * (a.tracking ?? .045)
     const total = widths.reduce((x, y) => x + y, 0) + gap * (widths.length - 1)
     const space = a.vertical ? h*Math.min(a.y,1-a.y) : w*Math.min(a.x,1-a.x)
     let fit = Math.min(1, Math.min((a.vertical?h:w)*.87, Math.max(1,2*space*.96)) / Math.max(1,total))
-    const originX = (a.x - .5) * w + it.x, originY = (a.y - .5) * h
+    const originX = (a.x - .5) * w, originY = (a.y - .5) * h
     if (a.blocks) {
       // Reserve the bounds of *all* final words before the first one appears.
       fit = 1
       a.blocks.forEach(([x,y,z],i) => {
-        const rx=widths[i]*z/2, ry=it.size*sizeAt(i)*z*.57
+        const rx=widths[i]*z/2, ry=size*sizeAt(i)*z*.57
         for (const sign of [-1,1]) {
-          fit = Math.min(fit, (w*.49-sign*originX)/Math.max(1,rx+sign*x*it.size),
-                              (h*.49-sign*originY)/Math.max(1,ry+sign*y*it.size))
+          fit = Math.min(fit, (w*.49-sign*originX)/Math.max(1,rx+sign*x*size),
+                              (h*.49-sign*originY)/Math.max(1,ry+sign*y*size))
         }
       })
       if (fit <= 0) throw Error('Block anchor outside safe area: ' + a.id)
@@ -166,31 +198,30 @@ function paint(c, cues, layer, s, record) {
     c.scale(fit, fit)
     let x = -total / 2
     a.glyphs.forEach((g, i) => {
-      const tr = fn?.(i, g, widths.length) || {}
       const center = x + widths[i] / 2
       x += widths[i] + gap
-      if (tr.hide || (a.onsets && t < a.onsets[i])) return
+      if (a.onsets && t < a.onsets[i]) return
+      const tr = glyphMotion(a, t, i, size)
+      if (!tr) return
       const chosen = i === accent?.index
       const step = chosen && accent.at!==undefined && !a.static
-        ? J.smooth(accent.at, Math.min(a.end,accent.at+.18),t) : 1
+        ? smooth(accent.at, Math.min(a.end,accent.at+.18),t) : 1
       const b = a.blocks?.[i]
-      const reveal = a.enter==='glide' ? J.clamp((t-(a.onsets?.[i]??a.at))/a.inDur) : 1
-      const ease = 1-J.E.outCubic(reveal)
-      const factor = J.lerp(1,sizeAt(i),step)*(b?.[2]??1)
-      const dx = (b ? b[0]*it.size : a.vertical?0:center)+(tr.dx||0)+ease*(b?.[3]??0)*it.size
-      const dy = (b ? b[1]*it.size : a.vertical?center:0)+(tr.dy||0)+ease*(b?.[4]??.36)*it.size
-      const sx = factor*(tr.s??1)*(tr.sx??1), sy = factor*(tr.s??1)*(tr.sy??1)
+      const factor = (1 + (sizeAt(i) - 1) * step) * (b?.[2] ?? 1) * tr.scale
+      const dx = (b ? b[0]*size : a.vertical ? 0 : center) + tr.dx
+      const dy = (b ? b[1]*size : a.vertical ? center : 0) + tr.dy
       c.save()
-      c.translate(dx,dy)
-      c.rotate((tr.rot || 0) * J.DEG)
-      c.scale(sx,sy)
-      c.globalAlpha = J.clamp((it.alpha ?? 1) * (tr.a ?? 1) * J.smooth(0,.8,reveal))
+      c.translate(dx, dy)
+      c.rotate(tr.angle)
+      c.scale(factor, factor)
+      c.globalAlpha = tr.alpha
+      if (tr.blur > .01) c.filter = 'blur(' + tr.blur + 'px)'
       const ink = chosen && accent.color ? accent.color : a.color
       c.fillStyle = ink
       if (a.outline) {
         c.lineJoin = 'round'
         c.strokeStyle = a.outline
-        c.lineWidth = it.size * 0.1
+        c.lineWidth = size * 0.1
         c.strokeText(g, 0, 0)
       }
       c.fillText(g, 0, 0)
@@ -198,9 +229,9 @@ function paint(c, cues, layer, s, record) {
         record({...a,color:ink}, i, g, [
           originX + fit * dx,
           -originY - fit * dy,
-          -(tr.rot || 0) * J.DEG,
-          fit * it.size * sx,
-          fit * it.size * sy,
+          -tr.angle,
+          fit * size * factor,
+          fit * size * factor,
           c.globalAlpha,
         ])
       c.restore()
@@ -208,10 +239,52 @@ function paint(c, cues, layer, s, record) {
     c.restore()
   }
 }
-module.exports = { compile, paint, modes }
+// Evaluate the Canvas transforms on the output clock. This measures transforms, not
+// final visibility: a foreground layer may still cover a back-layer caption.
+function audit(p, cues) {
+  const { width: w = 1280, height: h = 720, fps } = p
+  if (![w,h].every(n => Number.isInteger(n) && n > 0) || !Number.isFinite(fps) || fps <= 0)
+    throw Error('Invalid lyric dimensions or fps')
+  if (!cues.length) throw Error('Missing lyrics')
+  // Only font metrics and the record callback are needed here.
+  const ctx = require('@napi-rs/canvas').createCanvas(1, 1).getContext('2d')
+  const movingCues = []
+  for (const cue of cues) {
+    const first = Math.ceil(cue.at * fps - 1e-9), end = Math.ceil(cue.end * fps - 1e-9)
+    const seen = new Set()
+    let previous, moving = false
+    for (let f = first; f < end; f++) {
+      const state = []
+      paint(ctx, [cue], cue.layer, {w,h,t:f/fps}, (_, i, text, values) => {
+        if (!text.trim() || values[5] < 0.001) return
+        seen.add(i)
+        state.push(i, ...values.map(n => Math.round(n * 10000)))
+      })
+      const current = state.join(',')
+      if (previous !== undefined && current !== previous) moving = true
+      previous = current
+    }
+    if (cue.glyphs.some((g,i) => g.trim() && !seen.has(i)))
+      throw Error('invisible token at cue ' + (cue.id + 1) + '. Check onsets, duration and fps.')
+    if (moving) movingCues.push(cue.id + 1)
+  }
+  if (p.lyricMode !== 'static' && !movingCues.length)
+    throw Error('no sampled motion at this frame rate')
+  return { engine: 'canvas', width: w, height: h, fps, cues: cues.length, movingCues }
+}
+module.exports = { compile, paint, modes, audit }
 
 // Bake evaluated type transforms into data, not an opaque movie.
-if (require.main === module) {
+if (require.main === module && process.argv[2] === '--check') {
+  // The linter sends normalized clip seconds, including for absolute timelines.
+  try {
+    const p = JSON.parse(fs.readFileSync(0, 'utf8'))
+    console.log(JSON.stringify(audit(p, compile(p, process.argv[3] || process.cwd()))))
+  } catch (e) {
+    console.error(e.message)
+    process.exitCode = 1
+  }
+} else if (require.main === module) {
   const [file, out] = process.argv.slice(2)
   const p = JSON.parse(fs.readFileSync(file, 'utf8'))
   const { width: w, height: h, fps } = p
@@ -221,6 +294,7 @@ if (require.main === module) {
   const cues = compile(p, path.dirname(file))
   if (!cues.length) throw Error('No visible text')
   const c = require('@napi-rs/canvas').createCanvas(w, h).getContext('2d')
+  const trackAudit = audit(p, cues)
   const tracks = new Map()
   for (let f = 0; f < frames; f++) {
     c.clearRect(0, 0, w, h)
@@ -233,5 +307,5 @@ if (require.main === module) {
         tracks.get(key).keys.push([f, ...values.map((v) => +v.toFixed(5))])
       })
   }
-  fs.writeFileSync(out, JSON.stringify({ w, h, fps, frames, tracks: [...tracks.values()] }), { flag: 'wx' })
+  fs.writeFileSync(out, JSON.stringify({ w, h, fps, frames, trackAudit, tracks: [...tracks.values()] }), { flag: 'wx' })
 }

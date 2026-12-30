@@ -10,6 +10,29 @@
 
 验收时遮住字幕，只看前后各一秒。若视线要跳到不相关的角落，先调整下镜主体位置。程序示例见 [exit 与 enter](../effects/transitions/index.cjs)。
 
+## 让观众的视线从一件事交给另一件事
+
+| 画面问题 | 试拍与对照 |
+| --- | --- |
+| 局部动作很小，观众不知道看谁 | 先让局部占画面，再沿弧线退开，穿过前景后落在反应者。参考 [Claude 约 16–21 秒](https://www.bilibili.com/video/BV1gqS4ziEmp/?t=16) 的空间交接，换成本片的人与空间。拿掉暗场试一次，看落点是否依然明确。 |
+| 要从环境转向人物的决定 | 用远景的亮区或线条预告近景焦点。试直切和先移后切。可比较[千问 GO](https://www.bilibili.com/video/BV1A5yzzVEs7/) 与[千问帮我](https://www.bilibili.com/video/BV1uyxc6pEVB/)预览中的人物占比与舞台构图，不从间隔缩略图推断速度。 |
+| 字或目光需要时间 | 镜头先收速，停住后再让眼神或字落下。只改机位做同声对照，若更难读就删去移动。 |
+| 镜头经过近物却像整幅在滑 | 将近物、主体、远景放在不同深度，动势相接时跨姿势延续同一路径。参考[多平面摄影](https://www.waltdisney.org/blog/machine-imagination-walt-disneys-pinocchio-and-multiplane-camera)与[运镜动机](https://www.studiobinder.com/videos/directing-camera-movement/)。 |
+
+内置 layers 或 pngRig 镜头可加以下字段。起点和终点是基准平面上希望对准的点，以画幅归一化坐标表示，第三项为倍率，末两项是希望该点在屏幕上的位置（默认居中）。
+
+```json
+"cameraMove": {
+  "from":[0.6,0.73,1.9,0.63,0.68], "to":[0.5,0.5,1.04],
+  "bow":[0.016,-0.034], "bias":0.85, "span":[0,33],
+  "reveal":"退开后才看清接住物件的人"
+}
+```
+
+- `bow` 为路径中点偏移，`bias` 小于 1 提早发力，大于 1 延后（0.25–4）。`span` 为镜内起止帧，含端点，区间外停住。跨镜时保持相同参数，后镜的两端帧都减去前镜长度，避免中途刹车。禁止叠加 travel、push、hit。
+- 图层 `depth` 为相对逆深度，主体 1，远景小于 1，前景大于 1。背景层用 `cover:true` 检查四角，仍要目检透明空洞。近物穿过镜头会报错。此法不产生新的侧面。
+- 自编用 [camera-path.cjs](../scripts/camera-path.cjs) 的 `cameraPath(move,length,width,height)(f)` 采样，按层使用 `matrix(cam,width,height,depth)` 绘制，每帧只对实际主机位调用一次 `recordCamera(本镜轨迹,cam)`。终检对照本版轨迹，错帧或缺失会失败。按 `sequence.camera` 的 peakFrame、settledFrames 查峰速帧和尾部停留。只核对机位轨迹，遮挡、视线与表演看屏幕和[短测](sequence-checks.md)。
+
 ## 出图前先判断背景要做什么
 
 先说清这一句结束时环境发生了什么。人物可用透明原画和有限动画，背景独立设计。选择能完成动作的最简空间，整首歌不设 3D 镜头配额。

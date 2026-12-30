@@ -1,4 +1,4 @@
-"""Import JIZURA glyphs as editable VSE strips. No changes to unrelated channels."""
+"""Import timed glyph tracks as editable VSE strips. No changes to unrelated channels."""
 import bpy
 import json
 from pathlib import Path
@@ -33,7 +33,7 @@ def add(scene, data, font_path, first=1, front=12, back=3):
     font=bpy.data.fonts.load(str(Path(font_path).resolve()),check_existing=True)
     created=[]
     for track,ch,lo,hi in planned:
-        t=strips.new_effect('JZ · '+track['text'],'TEXT',ch,lo,length=hi-lo)
+        t=strips.new_effect('Lyrics · '+track['text'],'TEXT',ch,lo,length=hi-lo)
         created.append(t)
         t.font=font
         t.text=track['text']

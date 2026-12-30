@@ -12,7 +12,8 @@ import shutil
 
 import numpy as np
 from PIL import Image
-from direction import require, finite, text
+from direction import require, finite, text, digest
+from live2d import safe_control
 from part_checks import border_runs, cutout
 from review_common import timeline
 
@@ -163,15 +164,22 @@ def main():
             layers=r.get("layers",[])
             require(isinstance(layers,list),"layers 需为数组")
             parents={}
+            if text(r.get("pngRig")):
+                binding=root/r["pngRig"]
+                cfg=json.loads(binding.read_text(encoding="utf8"))
+                parents["pngActor"]=dict(role="actor",image=str(binding.parent/cfg["image"]),crop=cfg.get("crop"))
             for layer in layers:
                 require(isinstance(layer,dict) and text(layer.get("id")) and layer["id"] not in parents,
                         "图层需唯一 id")
                 if "sway" in layer:
+                    safe_control(layer["id"])
                     parent=parents.get(layer.get("parent"))
                     require(parent and parent.get("role") in ("actor","part"), "柔性部件应附在已声明的人物或部件上")
-                    if parent.get("image") and layer.get("image") and layer.get("crop")==parent.get("crop"):
-                        require((root/layer["image"]).resolve()!=(root/parent["image"]).resolve(),
-                                "部件与父层为同一张未拆分原画，请提供独立透明层")
+                    if parent.get("image") and layer.get("image") and digest(root/layer["image"])==digest(root/parent["image"]):
+                        require(layer.get("crop") and parent.get("crop"),"部件与父层为同一张未拆分原画，请提供独立透明层")
+                        x,y,w,h=layer["crop"]
+                        u,v,b,d=parent["crop"]
+                        require(x+w<=u or y+h<=v or u+b<=x or v+d<=y,"同一图集的部件和父层需使用互不相叠的独立裁片")
                     tasks.append((layer,s["end"]-s["frame"]))
                 parents[layer["id"]]=layer
         require(tasks,"未指定 sway 部件")

@@ -6,6 +6,7 @@ const { createHash } = require('node:crypto')
 const check = (ok, msg) => { if (!ok) throw Error(msg) }
 const vector = (x, n) => Array.isArray(x) && x.length === n && x.every(Number.isFinite)
 const deg = Math.PI / 180
+const {cameraPath,project,recordCamera,recordMarks}=require('./camera-path.cjs')
 const channels = ['x','y','scale','angle','opacity']
 function keys(source, length, defaults, name) {
   const rows = source ?? []
@@ -112,7 +113,18 @@ function exposed(image, row, layer) {
   const hash = nonempty ? createHash('sha256').update(pixels).digest('hex').slice(0,24) : null
   check(row.tipOffset===undefined || (layer.role==='part' && vector(row.tipOffset,2)),
     'Use [x,y] from the pinned origin for a baked part tip')
-  return { frame: row.frame, image, crop:source, pin, width, height:width*h/w, correction, hash,
+  let area=0, voids=0, anchored=false
+  for(let i=3;i<pixels.length;i+=4){
+    if(pixels[i]<16)voids++
+    if(pixels[i]>64){
+      area++
+      // Tolerate a small amount of transparent padding at a joint.
+      const j=i>>2
+      if(Math.hypot(j%96+.5-pin[0]*96,Math.floor(j/96)+.5-pin[1]*96)<=6)anchored=true
+    }
+  }
+  const free = area>4 && voids>96
+  return { frame: row.frame, image, crop:source, pin, width, height:width*h/w, correction, hash, free, anchored,
     tipOffset:row.tipOffset }
 }
 
@@ -135,12 +147,29 @@ function exposures(layer,length) {
   }
   return rows
 }
-async function stage(shot, length, w, h, load) {
-  if (!shot.layers && !shot.travel) return null
+async function stage(shot, length, w, h, load, rig=null) {
+  // Insert one live canvas into normal stage order. Planes, camera, overlays
+  // and --solo follow the same path as other layers. No baked copy on top.
+  let actor
+  if (rig) {
+    const placement=shot.rigPlacement??{}
+    const allowed=['width','x','y','angle','opacity','scale','pin','subject','order','depth','keys','landmarks']
+    check(typeof placement==='object' && !Array.isArray(placement) && Object.keys(placement).every(k=>allowed.includes(k)),
+      'Use placement keys only in rigPlacement')
+    actor={...placement,id:'pngActor',role:'actor'}
+    const layers=[...(shot.layers??[])]
+    const child=layers.findIndex(l=>l.parent==='pngActor')
+    layers.splice(child<0?layers.length:child,0,actor)
+    check(!layers.some(l=>rig.parts.includes(l.id)),'PNG part ids must differ from layer ids')
+    shot={...shot,layers}
+  }
+  check(!(shot.cameraMove && shot.fx?.some(k=>k==='push'||k==='hit')), 'Do not stack push/hit with cameraMove')
+  if (!shot.layers && !shot.travel && !shot.cameraMove) return null
   check(Array.isArray(shot.layers) && shot.layers.length && !shot.image,
     'Use layers instead of a baked shot.image when staging')
   const map = new Map(), items = []
-  const travel = keys(shot.travel,length,identity,'travel')
+  check(!(shot.cameraMove && shot.travel),'Choose cameraMove or travel, not both')
+  const travel = shot.cameraMove ? cameraPath(shot.cameraMove,length,w,h) : keys(shot.travel,length,identity,'travel')
   for (const layer of shot.layers) {
     check(layer && typeof layer.id==='string' && layer.id.trim() && !map.has(layer.id),
       'Layer ids must be unique')
@@ -166,6 +195,10 @@ async function stage(shot, length, w, h, load) {
     for (const cel of cels) {
       check(Number.isInteger(cel.frame) && cel.frame>(art.at(-1)?.frame??-1) && cel.frame<length,
         'Invalid exposure frame: '+layer.id)
+      if(layer===actor){
+        art.push(exposed(rig.frame(0),cel,layer))
+        continue
+      }
       const source = cel.image ?? layer.image
       check(typeof source==='string' && source, 'Missing layer image: '+layer.id)
       art.push(exposed(await load(source),cel,layer))
@@ -176,7 +209,9 @@ async function stage(shot, length, w, h, load) {
       check(!phases.includes(null) && new Set(phases).size===3,
         'Blink needs three distinct visible drawings: '+layer.id)
     }
-    const item = {id:layer.id, subject:layer.subject, role, d, parent, sample, art, order:layer.order??items.length}
+    const moves=Boolean(layer.keys?.length||layer.cels?.length>1||layer.blink)
+    art.forEach((cel,i)=>{cel.landmarks=cels[i].landmarks??layer.landmarks})
+    const item = {cover:layer.cover===true,rig:layer===actor?rig:null, id:layer.id, subject:layer.subject, role, d, parent, sample, art, moves, order:layer.order??items.length}
     check(Number.isFinite(item.order),'Invalid draw order')
     items.push(item)
     map.set(item.id,item)
@@ -184,16 +219,19 @@ async function stage(shot, length, w, h, load) {
   const paint = [...items].sort((a,b)=>a.order-b.order)
   const actors = items.filter(l=>l.role==='actor')
   const tracked = shot.motionParts ?? shot.performance?.lead ?? []
-  return function draw(c,f,{solo=false,trace=null,freeze=[]}={}) {
+  return function draw(c,f,{solo=false,trace=null,freeze=[],freezePNG=false}={}) {
     const cam = solo ? identity : travel(f)
+    if (shot.cameraMove && !solo) recordCamera(trace,cam)
+    if (rig) rig.frame(f,{freeze:freezePNG?rig.parts:freeze,trace})
     const samples = new Map()
     for (const layer of items) {
       const {role,d,parent,sample,art} = layer
       const exposure = freeze.includes(layer.id) ? 0 : f
       const k = sample(solo && role==='actor' ? 0 : exposure)
       const root = samples.get(parent)
-      const scale = cam.scale**d
-      const lens = {x:w/2-cam.x*d, y:h/2-cam.y*d, angle:cam.angle*d, scale, opacity:cam.opacity}
+      const view=shot.cameraMove ? project(cam,d) : {scale:cam.scale**d,x:cam.x*d,y:cam.y*d}
+      const scale = view.scale
+      const lens = {x:w/2-view.x, y:h/2-view.y, angle:cam.angle*d, scale, opacity:cam.opacity}
       const screen = root ? compose(root.screen,k) : compose(lens,{...k,x:k.x-w/2,y:k.y-h/2})
       const local = root ? compose(root.local,k) : identity
       const cel = art.findLast(k=>k.frame<=exposure)
@@ -204,11 +242,20 @@ async function stage(shot, length, w, h, load) {
         const x=width*(u-pin[0]), y=height*(v-pin[1])
         return [screen.x+x*cs-y*sn,screen.y+x*sn+y*cs]
       })
+      if (layer.cover && !solo) {
+        for (const [x,y] of [[0,0],[w,0],[0,h],[w,h]]) {
+          const dx=x-screen.x,dy=y-screen.y, q=screen.scale**2
+          const u=(dx*cs+dy*sn)/q+pin[0]*width, v=(dy*cs-dx*sn)/q+pin[1]*height
+          check(u>=-1e-4 && u<=width+1e-4 && v>=-1e-4 && v<=height+1e-4,
+            'Camera exposes edge of '+layer.id+' at frame '+f)
+        }
+      }
       const visible = screen.opacity>.01 && cel.hash &&
         corners.some(([x])=>x>=0) && corners.some(([x])=>x<w) &&
         corners.some(([,y])=>y>=0) && corners.some(([,y])=>y<h)
       samples.set(layer,{screen,local,cel,visible,scale: root?.scale??scale})
     }
+    let placement=null
     for (const layer of paint) {
       if (solo && !['actor','part'].includes(layer.role)) continue
       const {screen:k,cel,visible} = samples.get(layer)
@@ -218,6 +265,17 @@ async function stage(shot, length, w, h, load) {
       c.rotate(k.angle*deg+cel.correction)
       c.scale(k.scale,k.scale)
       c.globalAlpha *= k.opacity
+      if(layer.role==='actor' && cel.landmarks && trace){
+        const m=c.getTransform(), sx=cel.width/cel.crop[2], sy=cel.height/cel.crop[3]
+        const x=cel.pin[0]*cel.width,y=cel.pin[1]*cel.height
+        recordMarks(trace,layer.subject??shot.characterIds?.[0]??'?',cel.landmarks,
+          [m.a*sx,m.b*sx,m.c*sy,m.d*sy,m.e-m.a*x-m.c*y,m.f-m.b*x-m.d*y],f,length)
+      }
+      if(layer.rig && trace){
+        const m=c.getTransform(), s=cel.width/rig.width
+        const x=cel.pin[0]*cel.width, y=cel.pin[1]*cel.height
+        placement=[m.a*s,m.b*s,m.c*s,m.d*s,m.e-m.a*x-m.c*y,m.f-m.b*x-m.d*y]
+      }
       c.drawImage(cel.image,...cel.crop,-cel.pin[0]*cel.width,-cel.pin[1]*cel.height,cel.width,cel.height)
       c.restore()
     }
@@ -229,7 +287,9 @@ async function stage(shot, length, w, h, load) {
       bucket[id].push(v)
     }
     trace.planes ??= Object.create(null)
-    const primary = actors.find(l=>tracked.includes(l.id)) ?? actors[0]
+    const primary = actors.find(l=>l.rig) ?? actors.find(l=>tracked.includes(l.id)) ?? actors[0]
+    if (rig) (trace.pngVisible??=[]).push(Boolean(samples.get(primary).visible))
+    if (rig) rig.observe(samples.get(primary).cel.image,trace,placement)
     if (primary) {
       const {screen,scale} = samples.get(primary)
       ;(trace.actorScale??=[]).push(screen.scale*globalScale)
@@ -244,7 +304,8 @@ async function stage(shot, length, w, h, load) {
         record(trace.planes,layer.id,[m.e+m.a*(k.x-w/2)+m.c*(k.y-h/2),
           m.f+m.b*(k.x-w/2)+m.d*(k.y-h/2),k.scale*globalScale,k.angle+Math.atan2(m.b,m.a)/deg,
           visible?k.opacity:0])
-      if (!tracked.includes(layer.id) || !['actor','part'].includes(layer.role)) continue
+      if (!(layer.role==='part' && layer.moves) &&
+        (!tracked.includes(layer.id) || !['actor','part'].includes(layer.role))) continue
       // Baked chains rotate around a fixed origin. Measure the rendered tip,
       // expressed in actor space, while retaining the pin for attachment checks.
       let landmark=local
@@ -258,4 +319,4 @@ async function stage(shot, length, w, h, load) {
     }
   }
 }
-module.exports = {stage,keys,compose,exposures,clipMatte}
+module.exports = {stage,keys,compose,exposures,exposed,clipMatte}

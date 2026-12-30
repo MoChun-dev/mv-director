@@ -42,6 +42,8 @@ class Review(unittest.TestCase):
         check(2)
         self.plan["lyrics"] = [[.1, "Test"], [.9, ""]]
         self.assertEqual(check()["lines"], [dict(cue=1, first=1, end=9, shots=[1, 2])])
+        proof = check()["trackAudit"]
+        self.assertEqual((proof["engine"], proof["cues"], proof["movingCues"]), ("canvas", 1, [1]))
         self.plan["typography"] = {"cues": []}
         check(2)  # Empty override masks timed lyrics.
         self.plan["typography"] = {"enter": "cut", "exit": "cut"}
@@ -57,6 +59,36 @@ class Review(unittest.TestCase):
             dict(at=.5, end=.9, text="Test", enter="cut", exit="cut",
                  tokens=["Te", "st"], onsets=[.5, .7])]})
         self.assertEqual(check()["lines"][0]["shots"], [2])
+
+    def test_custom_renderer_checks_timing_without_inventing_glyph_motion(self):
+        self.plan.update(hasVocals=True, typography={"renderer":"custom", "enter":"project-specific"},
+                         lyrics=[[.1, "Test"], [.9, ""]])
+        def check(status=0):
+            return self.cli("storyboard-lint", "plan.json", "--director", "--check-lyrics", status=status)
+        report = json.loads(check())["lyrics"]
+        self.assertEqual(report["lines"], [dict(cue=1, first=1, end=9, shots=[1, 2])])
+        self.assertEqual((report["renderer"], report["motion"]), ("custom", "unverified"))
+        self.assertNotIn("trackAudit", report)
+        self.plan["typography"]["renderer"]="typo"
+        check(2)
+        self.plan["typography"]["renderer"]="custom"
+        self.plan["lyrics"]=[]
+        check(2)
+        self.plan["typography"]["cues"]=[dict(at=.2,end=.1,text="Test")]
+        check(2)
+
+    def test_canvas_preflight_uses_clip_time_and_actual_frames(self):
+        self.plan.update(width=320, height=180, hasVocals=True, end=2,
+                         shots=[[1, "start"]], lyrics=[[1.1, "Line"], [1.9, ""]])
+        report = json.loads(self.cli("storyboard-lint","plan.json","--check-lyrics"))
+        self.assertEqual(report["lyrics"]["trackAudit"]["width"],320)
+        self.plan["typography"] = dict(cues=[dict(at=.1,end=.9,text="AB",
+            tokens=["A","B"],onsets=[.1,.89])])
+        self.cli("storyboard-lint","plan.json","--check-lyrics",status=2)
+        self.plan["typography"] = dict(enter="not-a-recipe")
+        self.cli("storyboard-lint","plan.json","--check-lyrics",status=2)
+        self.plan["hasVocals"]=False
+        self.cli("storyboard-lint","plan.json","--check-lyrics",status=2)
 
     def test_warnings_and_explicit_changes(self):
         self.plan["shots"] = [

@@ -106,6 +106,10 @@ def compare_plan(cfg, args):
     shot = next((s for s in plan["shots"] if s["frame"]<=a<b<=s["end"]),None)
     require(shot is not None, "开关对照窗口请限定在一个镜头内")
     layers = {l["id"]:l for l in shot.get("layers",[])}
+    if shot.get("pngRig"):
+        rig_path = args.plan.resolve().parent / shot["pngRig"]
+        rig = json.loads(rig_path.read_text(encoding="utf-8"))
+        layers.update({part["id"]:{"role":"part"} for group in ("eyes","strands","hems") for part in rig.get(group,[])})
     require(args.freeze and all(k in layers for k in args.freeze),"用 --freeze 指定本镜要关闭的图层")
     if args.solo:
         require(all(layers[k].get("role") in ("actor","part") for k in args.freeze),
@@ -115,8 +119,8 @@ def compare_plan(cfg, args):
     with tempfile.TemporaryDirectory() as tmp:
         base = ["node",str(Path(__file__).with_name("render.cjs")),str(args.plan.resolve())]
         interval = [str(a/fps),str(min(b/fps,plan["duration"]))]
-        opts = ["--solo"] if args.solo else ["--no-text"]
-        off,on = (str(Path(tmp)/name) for name in ("off.mp4","on.mp4"))
+        opts = ["--lossless","--solo" if args.solo else "--no-text"]
+        off,on = (str(Path(tmp)/name) for name in ("off.mkv","on.mkv"))
         freeze = [v for key in args.freeze for v in ("--freeze",key)]
         for path,extra in ((off,freeze),(on,[])):
             subprocess.run(base+[path]+interval+opts+extra,check=True,stdout=subprocess.DEVNULL)

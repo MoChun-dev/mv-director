@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import numpy as np
 from mv import RATE, pcm
-from review_common import timeline
+from review_common import number, timeline
 from direction import digest
 
 
@@ -103,15 +103,27 @@ def analyse(x, plan, replace=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('plan',type=Path)
+    parser.add_argument('plan',type=Path,help="Timeline or audio range: fps, duration, optional start and clip-relative beats. Only --merge requires shots.")
     parser.add_argument('audio',type=Path)
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--merge',type=Path,help="New timeline next to source with beats and energy")
     parser.add_argument('--replace-beats',action='store_true')
     args=parser.parse_args()
     raw=json.loads(args.plan.read_text(encoding='utf8'))
-    p=timeline(args.plan)
-    if isinstance(raw['shots'][0],list):
+    # Before storyboarding there is only a clip range. Never invent a first shot.
+    range_only = isinstance(raw, dict) and raw.get('shots', []) == []
+    if range_only:
+        if args.merge:
+            parser.error('--merge 需要含分镜的片内秒时间表。只分析音频请省略 --merge。')
+        fps, start, duration = raw.get('fps'), raw.get('start', 0), raw.get('duration')
+        if not all(map(number, (fps, start, duration))) or fps <= 0 or duration <= 0 or start < 0:
+            parser.error('只分析音频需提供正数 fps、duration 和非负 start（默认 0）')
+        if 'end' in raw and (not number(raw['end']) or abs(raw['end'] - start - duration) > 1e-9):
+            parser.error('end 与 start + duration 不符')
+        p = raw
+    else:
+        p = timeline(args.plan)
+    if not range_only and isinstance(raw['shots'][0],list):
         p['beats']=[v-p.get('start',0) for v in raw.get('beats',[]) if p.get('start',0)<=v<p['end']]
     if args.merge and (args.merge.resolve().parent != args.plan.resolve().parent or
                        isinstance(raw['shots'][0],list) or args.merge.exists() or args.out.resolve()==args.merge.resolve()):

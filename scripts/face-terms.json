@@ -1,0 +1,3 @@
+{
+  "driver": "(?:唇|嘴|口形|口型|下颌|下颚|下巴|舌头|笑容|嘴角|(?:^|[^a-z]|param|upper|lower|auto|mov|face)(?:mouth|lips?|jaw|chin|viseme|phoneme|smile|tongue)(?:$|[^a-z]|sync|anim|shape|pose|open|funnel|form|shift|corner|move|line|lower|upper|close|stretch|warp|curve|wide|round|roll|pucker|press|tight|up|down|left|right))"
+}

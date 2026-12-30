@@ -97,6 +97,28 @@ class Creative(unittest.TestCase):
         self.shot.update(sceneAction="风吹过叶片",characterIds=[],action="树影")
         self.assertNotIn("windResponse",codes())
 
+    def test_director_questions_follow_edit_problems_and_stay_out_of_art(self):
+        self.plan.update(hasVocals=True,lyricMode="dynamic",typography={
+            "renderer":"custom","cues":[dict(text="Try again!",at=.1,end=.7),
+                                           dict(text="TRY  AGAIN",at=1,end=1.8)]})
+        self.shot.update(poseId="one",matchOut="hand")
+        self.plan["shots"][1]["poseId"]="one"
+        rows=self.lint("--creative")["watchFirst"]["tryEdits"]
+        self.assertEqual([r["section"] for r in rows],["03","02"])
+        self.assertEqual(rows[0]["shots"],[1,2])
+        self.assertTrue((TOOLS.parent/rows[0]["source"]).is_file())
+        self.queue("plan")
+        request=self.queue("request","--ids","one")
+        for r in rows:
+            self.assertNotIn(r["experiment"],json.dumps(request,ensure_ascii=False))
+        self.plan.pop("typography")
+        self.plan["lyrics"]=[[0,"A"],[1,"B"]]
+        self.shot.pop("matchOut")
+        self.assertEqual([r["section"] for r in self.lint("--creative")["watchFirst"]["tryEdits"]],["04"])
+        for s in self.plan["shots"]:
+            s.pop("poseId")
+        self.assertFalse(self.lint("--creative")["watchFirst"]["tryEdits"])
+
     def test_real_tracks_must_back_up_secondary_motion(self):
         self.shot.update(action="抬眼",sceneAction="窗帘飘动",motionParts=["iris","hairTip"],
                          layerBrief="发尾与耳朵之间留空",
@@ -124,6 +146,72 @@ class Creative(unittest.TestCase):
         self.assertNotIn(self.shot["layerBrief"],self.queue("request","--ids","two")["prompt"])
         self.shot["layerBrief"]=[]
         self.queue("plan",code=2)
+
+    def test_default_styles_are_local_and_yield_to_project_art(self):
+        self.shot['defaultStyleRefs']=['daylight','neutral']
+        def inputs(row='one'):
+            req=self.queue('request','--ids',row)
+            return [Path(p).name for p in req.get('referenced_image_paths',[])]
+        self.queue('plan')
+        self.assertEqual(inputs(),['actor.png','look.png','layout.png'])
+        self.plan['artBible']=dict(line='ink',textOnlyReason='custom look')
+        self.queue('plan')
+        self.assertEqual(inputs(),['actor.png','layout.png'])
+        self.plan['artBible']=dict(line='ink')
+        self.queue('plan')
+        self.assertEqual(inputs(),['actor.png','daylight.png','neutral.png','layout.png'])
+        self.assertEqual(inputs('two'),[])
+        self.assertIn('图2 仅取线条',self.queue('request','--ids','one')['prompt'])
+        self.shot['defaultStyleRefs']=['night']
+        self.queue('plan')
+        self.assertEqual(inputs(),['actor.png','night.png','layout.png'])
+        self.plan['characters'][0]['refs']=[]
+        self.assertIn('Night style requires',self.queue('plan',code=2))
+        self.shot['defaultStyleRefs']=['neutral']
+        self.queue('plan')
+        self.assertEqual(inputs(),['neutral.png','layout.png'])
+        self.shot['characterIds']=[]
+        self.assertIn('character shot',self.queue('plan',code=2))
+
+    def test_only_named_style_choices(self):
+        del self.plan['artBible']
+        for keys in [['turnaround'],['../character-examples/turnaround'],['daylight','daylight'],
+                     ['daylight','neutral','night'],'night']:
+            self.shot['defaultStyleRefs']=keys
+            self.assertIn('Invalid defaultStyleRefs',self.queue('plan',code=2))
+
+    def test_design_example_never_enters_shots(self):
+        sheet=TOOLS.parent/'assets/character-examples/turnaround.png'
+        with Image.open(sheet) as img:
+            img.verify()
+        copy=self.base/'renamed.png'
+        copy.write_bytes(sheet.read_bytes())
+        (self.base/'link.png').symlink_to(sheet)
+        self.plan['artBible']['styleMaster']=str(sheet)
+        self.assertIn('design-only',self.queue('plan',code=2))
+        del self.plan['artBible']
+        for shot in self.plan['shots']:
+            del shot['artBrief']
+        actor=self.plan['characters'][0]
+        actor['refs']=['renamed.png']
+        self.assertIn('design-only',self.queue('plan',code=2))
+        actor.update(refs=[],identityMaster='link.png')
+        self.assertIn('design-only',self.queue('plan',code=2))
+        actor['identityMaster']='actor.png'
+        self.shot['layout']='renamed.png'
+        self.assertIn('design-only',self.queue('plan',code=2))
+        self.shot['layout']='layout.png'
+        self.queue('plan')
+        (self.base/'actor.png').write_bytes(sheet.read_bytes())
+        self.assertIn('design-only',self.queue('request','--ids','one',code=2))
+
+    def test_builtin_art_cannot_define_identity_or_layout(self):
+        night=TOOLS.parent/'assets/style-references/night.png'
+        (self.base/'actor.png').write_bytes(night.read_bytes())
+        self.assertIn('defaultStyleRefs',self.queue('plan',code=2))
+        self.plan['characters'][0]['refs']=[]
+        self.shot['layout']=str(night)
+        self.assertIn('defaultStyleRefs',self.queue('plan',code=2))
 
     def test_flat_style_master_is_a_real_input(self):
         self.plan['styleMaster']=self.plan.pop('artBible')['styleMaster']
@@ -255,6 +343,104 @@ class Creative(unittest.TestCase):
             out=self.lint('--creative')
             self.assertEqual([x['shot'] for x in out['direction']['audience']['steps']],[1,1])
             self.assertFalse(any(n['code'].startswith('reading') for n in out['notes']))
+
+    def test_layer_requests_and_attached_pixels_must_agree(self):
+        self.shot.pop('image')
+        self.shot.update(motionDriver="pngRig",expression=dict(visible="eyes down",mouth="closed"))
+        self.queue("plan")
+        req=self.queue("request","--ids","one")
+        self.assertIs(req["transparent_background"],True)
+        self.assertIn("透明通道",req["prompt"])
+        self.assertIn("底色",self.queue("attach","--ids","one","--image","actor.png",code=2))
+        alpha=Image.new("RGBA",(100,80))
+        alpha.paste("#315364",(14,14,86,73))
+        alpha.save(self.base/"cutout.png")
+        self.queue("attach","--ids","one","--image","cutout.png")
+        self.shot["actorBacking"]="green"
+        self.assertTrue(self.queue("plan")[0]["changed"])
+        req=self.queue("request","--ids","one")
+        self.assertIs(req["transparent_background"],False)
+        self.assertIn("#00ff00",req["prompt"])
+        self.assertIn("底色",self.queue("attach","--ids","one","--image","cutout.png",code=2))
+        green=Image.new("RGB",(100,80),"#00ff00")
+        green.paste("#315364",(14,14,86,73))
+        green.save(self.base/"green.png")
+        self.queue("attach","--ids","one","--image","green.png")
+        self.shot["actorBacking"]="scene"
+        self.queue("plan")
+        self.assertNotIn("transparent_background",self.queue("request","--ids","one"))
+        self.shot["actorBacking"]="white"
+        self.queue("plan",code=2)
+
+    def test_registered_actor_crop_blocks_only_damaged_plate(self):
+        image=Image.new("RGBA",(200,82))
+        for left in [12,112]:
+            image.paste("#315364",(left,10,left+70,70))
+        for x in range(20,65,4):
+            for y in range(20,65,4):
+                image.putpixel((x,y),(0,0,0,0))
+        image.save(self.base/'pair.png')
+        self.shot.update(image="pair.png",crop=[0,0,100,82],actorBacking="transparent")
+        self.plan['shots'][1].update(image="pair.png",crop=[100,0,100,82],actorBacking="transparent",
+                                    characterIds=["a"])
+        out=json.loads(self.lint("--creative",code=1))
+        self.assertEqual(out["cutouts"]["blocking"],[1])
+        self.assertEqual(out["cutouts"]["plates"][1]["review"]["holes"],0)
+        self.assertIn("cutoutDamage",{r["code"] for r in out["notes"]})
+        self.shot["crop"]=[100,0,100,82]
+        self.assertEqual(self.lint("--creative")["cutouts"]["blocking"],[])
+
+    def test_visible_acting_reaches_image_request_without_later_outburst(self):
+        self.plan.pop("artBible")
+        self.shot.pop("artBrief")
+        self.shot.update(action="later she screams",expression=dict(
+            intent="about to say something",visible="eyes on the exit, fingers lift",reason="after the next cut"))
+        self.queue("plan")
+        prompt=self.queue("request","--ids","one")["prompt"]
+        for item in ("eyes on the exit, fingers lift","room","Actor"):
+            self.assertIn(item,prompt)
+        for item in ("later she screams","about to say","after the next cut","two shadows","door"):
+            self.assertNotIn(item,prompt)
+        self.shot["expression"]["visible"]="sing openly"
+        self.assertEqual([r["changed"] for r in self.queue("plan")],[True,False])
+        self.assertIn("sing openly",self.queue("request","--ids","one")["prompt"])
+        self.shot["expression"]["visible"]=" "
+        self.queue("plan",code=2)
+
+    def test_mouth_order_is_checked_before_selecting_one_drawing(self):
+        first,second=self.plan["shots"]
+        first.update(expression=dict(visible="嘴唇微张",mouth="open"))
+        second.update(expression=dict(visible="parted lips"))
+        self.assertIn("连续张嘴",self.queue("request","--ids","two",code=2))
+        self.assertIn("连续张嘴",self.queue("plan",code=2))
+        second.update(expression=dict(visible="侧目",mouth="closed",observedMouth="open"))
+        # The queue must still be able to repair a rejected exposure.
+        self.queue("plan")
+        prompt=self.queue("request","--ids","two")["prompt"]
+        self.assertIn("上下唇自然轻合",prompt)
+        self.assertNotIn("observedMouth",prompt)
+        self.assertIn("unexpectedOpenMouth",{n["code"] for n in self.lint("--creative")["notes"]})
+        first["expression"]["mouth"]="closed"
+        self.assertIn("冲突",self.queue("request","--ids","one",code=2))
+
+    def test_global_character_prose_cannot_overrule_closed_lips(self):
+        self.plan["characters"][0]["description"]="少女，露出牙齿"
+        self.assertIn("固定唇形",self.queue("plan",code=2))
+        self.plan["characters"][0]["description"]="少女，不要露出牙齿"
+        self.queue("plan")
+        self.assertIn("上下唇自然轻合",self.queue("request","--ids","one")["prompt"])
+        self.assertNotIn("上下唇",self.queue("request","--ids","two")["prompt"])
+
+    def test_a_rejected_previous_exposure_cannot_be_skipped_by_ids(self):
+        first,second=self.plan["shots"]
+        first["expression"]=dict(visible="远望",mouth="closed",observedMouth="open")
+        second["expression"]=dict(visible="唇缝微张",mouth="open")
+        self.queue("plan")
+        self.assertIn("连续张嘴",self.queue("request","--ids","two",code=2))
+        self.assertIn("上下唇自然轻合",self.queue("request","--ids","one")["prompt"])
+        first["expression"]["observedMouth"]="closed"
+        self.queue("plan")
+        self.assertIn("静态唇缝",self.queue("request","--ids","two")["prompt"])
 
     def test_request_keeps_reference_roles_and_avoids_spoilers(self):
         before=self.queue('plan')

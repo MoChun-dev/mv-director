@@ -40,6 +40,17 @@ footer{font-size:13px;margin:18px 0}
 #player:fullscreen{display:flex;justify-content:center;flex-direction:column;padding:1vh 1vw}
 #player:fullscreen video{max-height:calc(100vh - 160px);object-fit:contain}
 #v{cursor:pointer}
+.stage{position:relative}
+#reference{position:absolute;inset:0;height:100%;object-fit:contain;pointer-events:none}
+#reference[hidden],#versions:empty{display:none}
+#versions{display:flex;gap:4px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+#versions button{font-size:14px;padding:6px 14px;color:var(--sub);border-color:transparent}
+#versions button[aria-pressed=true]{border-color:#695338;background:#30291f;color:var(--gold)}
+#versions[aria-busy=true] button[aria-pressed=true]{border-style:dashed}
+#versions button:hover,#versions button:focus-visible{border-color:var(--gold);color:var(--t)}
+#versions span{font-size:13px;color:var(--sub);margin-left:auto}
+@media(max-width:560px){#versions span{display:none}#versions button{padding:5px 8px}}
+
 #seek{display:block;accent-color:var(--gold);width:100%;cursor:pointer;margin:0 0 12px}
 .controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .controls button{font-size:14px;padding:6px 11px}
@@ -53,7 +64,11 @@ footer{font-size:13px;margin:18px 0}
 <main>
 <header><h1 id="title">审片</h1><span id="format"></span></header>
 <div class="grid"><section id="player">
+<div id="versions" role="group" aria-label="同帧对照"></div>
+<div class="stage">
 <video id="v" playsinline preload="auto" tabindex="0" role="button" aria-label="播放或暂停"></video>
+<video id="reference" muted hidden playsinline preload="auto" aria-hidden="true"></video>
+</div>
 <div id="error" role="status"></div>
 <div class="shots" id="shots" aria-label="按镜头定位"></div>
 <input type="range" aria-label="定位帧" min="0" step="1" value="0" id="seek">
@@ -131,14 +146,75 @@ function view(name){
 }
 for(const k of Object.keys(D.groups))el('button',$('tabs'),k).onclick=()=>view(k)
 view(Object.keys(D.groups)[0])
+// The original video owns the only audible clock. Silent references
+// follow its presentation time, including while stepping a paused edit.
+const ref=$('reference'), versions=$('versions')
+let selected=0, previousTime=-1, alignedTicks=0
+function follow(align=false){
+ if(!selected||ref.readyState<1)return
+ const at=v.paused?(current+.1)/D.fps:v.currentTime
+ const delta=at-ref.currentTime, gap=Math.abs(delta)
+ if(!ref.seeking&&(align?gap>.003:gap>Math.max(.2,4/D.fps))){
+   ref.currentTime=Math.min(at,ref.duration)
+   return
+ }
+ // Small errors after decoding a new source settle with a gentle rate
+ // change. Repeated seeks can stall a follower one or two frames behind.
+ const limit=ref.hidden ? .45 : .18
+ const rate=v.playbackRate*(v.paused?1:1+Math.max(-limit,Math.min(limit,delta*(ref.hidden?12:5))))
+ if(Math.abs(rate-ref.playbackRate)>.015)ref.playbackRate=rate
+ // loadeddata can describe the first decoded frame while the media
+ // clock is still waiting to start. Don't put that frame over the cut.
+ if(ref.hidden&&!ref.seeking&&ref.readyState>=2){
+   if(gap>=.5/D.fps)alignedTicks=0
+   else if(previousTime>=0&&ref.currentTime>previousTime)alignedTicks++
+   previousTime=ref.currentTime
+   if((v.paused&&gap<.5/D.fps)||alignedTicks>=2){
+     ref.hidden=false
+     versions.removeAttribute('aria-busy')
+   }
+ }
+ if(v.paused||v.seeking){ref.pause();return}
+ if(ref.paused&&!ref.seeking&&ref.readyState>=2&&!ref.ended)ref.play().catch(()=>{})
+}
+if(D.alternatives?.length){
+ const choices=[{label:'成片'},...D.alternatives]
+ const buttons=choices.map(({label,src},i)=>{
+   const b=el('button',versions,label)
+   b.setAttribute('aria-pressed',String(!i))
+   b.onclick=()=>{
+     if(i===selected)return
+     selected=i
+     previousTime=-1;alignedTicks=0
+     versions.setAttribute('aria-busy',String(!!i))
+     ref.pause();ref.hidden=true
+     $('error').textContent=''
+     buttons.forEach((button,index)=>button.setAttribute('aria-pressed',String(index===i)))
+     if(!i)return
+     ref.src=src
+     ref.muted=true
+     ref.load()
+   }
+   return b
+ })
+ el('span',versions,'切换画面，保留成片声音')
+ ref.onloadedmetadata=()=>follow(true)
+ ref.onloadeddata=ref.onseeked=()=>follow(v.paused)
+ ref.onerror=()=>{
+   if(!selected)return
+   buttons[0].click()
+   $('error').textContent='对照视频未载入，已回到成片。请检查本地文件位置和播放格式。'
+ }
+ v.addEventListener('seeking',()=>ref.pause())
+}
 v.src=D.src
-const sync=()=>{if(!v.seeking)update(Math.floor(v.currentTime*D.fps+.0001))}
+const sync=()=>{if(!v.seeking){update(Math.floor(v.currentTime*D.fps+.0001));follow(v.paused)}}
 v.onseeked=v.ontimeupdate=v.onloadedmetadata=sync
 function tick(){if(!v.paused){sync();requestAnimationFrame(tick)}}
 const toggle=()=>{if(v.paused)v.play().catch(()=>{$('error').textContent='播放未启动，请检查浏览器权限。'});else v.pause()}
 $('play').onclick=v.onclick=toggle
 v.onplay=()=>{$('play').textContent='暂停';tick()}
-v.onpause=()=>{$('play').textContent='播放'}
+v.onpause=()=>{$('play').textContent='播放';ref.pause();sync()}
 $('seek').oninput=()=>jump(Number($('seek').value))
 $('sound').onclick=()=>{v.muted=!v.muted}
 v.onvolumechange=()=>{$('sound').textContent=v.muted?'有声':'静音';$('sound').setAttribute('aria-pressed',String(v.muted))}

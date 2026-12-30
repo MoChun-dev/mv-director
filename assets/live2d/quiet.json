@@ -1,0 +1,17 @@
+{
+  "fps": 30, "duration": 8,
+  "events": [
+    {"at":0, "name":"breath", "duration":3.8, "strength":0.52},
+    {"at":0.2, "name":"hair_sway", "duration":3.2, "strength":0.43},
+    {"at":0.67, "name":"glance", "direction":-1, "strength":0.48},
+    {"at":1.48, "name":"slow_blink"},
+    {"at":1.71, "name":"nod", "duration":1.33, "strength":0.62},
+    {"at":2.12, "name":"hair_settle", "strength":0.4},
+    {"at":3.8, "name":"breath", "strength":0.44},
+    {"at":4.13, "name":"look_down", "duration":3.27, "strength":0.73},
+    {"at":4.38, "name":"bow", "duration":3.26, "strength":0.55},
+    {"at":4.59, "name":"lower_lids", "duration":3.21},
+    {"at":4.81, "name":"hair_sway", "direction":-1, "strength":0.36},
+    {"at":6.01, "name":"eyes_rest", "duration":1.18}
+  ]
+}
